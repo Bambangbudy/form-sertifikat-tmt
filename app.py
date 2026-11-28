@@ -33,6 +33,7 @@ from sheets_io import (
     baca_semua_kepuasan, tambah_kepuasan, KOLOM_KEPUASAN,
     baca_semua_wi_basic, tambah_wi_basic, KOLOM_WI_BASIC,
     baca_semua_anggota, tambah_anggota, KOLOM_ANGGOTA,
+    baca_semua_resertifikasi, tambah_resertifikasi, KOLOM_RESERTIFIKASI,
 )
 
 PERSYARATAN_TMT = {
@@ -50,16 +51,29 @@ OPSI_TMT = list(PERSYARATAN_TMT.keys())
 # Isi SYARAT_WI_BASIC (teks) kalau persyaratan WI Basic sudah ada;
 # kosong = kotak persyaratan tidak ditampilkan di form /wi-basic.
 SYARAT_WI_BASIC = ""
-# (nama field, label di form & di nama file, ekstensi yang diizinkan) - semuanya wajib.
+# (nama field, label di form & di nama file, ekstensi yang diizinkan, wajib?)
+_DOK = {"pdf", "jpg", "jpeg", "png"}
+_FOTO = {"jpg", "jpeg", "png"}
 BERKAS_FORM = [
-    ("ijazah", "Ijazah Terakhir", {"pdf", "jpg", "jpeg", "png"}),
-    ("cv", "CV", {"pdf"}),
-    ("sertifikat_blki", "Sertifikat BLKI", {"pdf", "jpg", "jpeg", "png"}),
-    ("ktp", "KTP", {"pdf", "jpg", "jpeg", "png"}),
-    ("pas_foto", "Pas Foto", {"jpg", "jpeg", "png"}),
+    ("ijazah", "Ijazah Terakhir", _DOK, True),
+    ("cv", "CV", {"pdf"}, True),
+    ("sertifikat_blki", "Sertifikat BLKI", _DOK, True),
+    ("ktp", "KTP", _DOK, True),
+    ("pas_foto", "Pas Foto", _FOTO, True),
+]
+# Persyaratan resertifikasi welder BNSP sesuai notulen rapat 27-11-2026.
+# Jenis surat keterangan belum dipastikan rapat -> lampiran ini opsional (boleh menyusul).
+BERKAS_RESERTIFIKASI = [
+    ("ktp", "KTP", _DOK, True),
+    ("sertifikat_bnsp", "Sertifikat BNSP Lama", _DOK, True),
+    ("ijazah", "Ijazah Terakhir", _DOK, True),
+    ("pas_foto", "Pas Foto", _FOTO, True),
+    ("surat_keterangan", "Surat Keterangan", _DOK, False),
 ]
 FIELD_TEKS_BERKAS = ("nama", "nik", "tempat_lahir", "tanggal_lahir", "pendidikan", "jurusan",
                      "angkatan", "pekerjaan", "no_hp", "email", "pelatihan_blk")
+LABEL_FIELD = {"nik": "NIK", "no_hp": "Nomor HP", "tanggal_lahir": "Tanggal lahir",
+               "tempat_lahir": "Tempat lahir", "angkatan": "Angkatan"}
 
 # Form data diri + lampiran dokumen. Satu entri per form; form baru = tambah entri di sini,
 # tab Google Sheet-nya di sheets_io.py, dan satu rute di bawah.
@@ -85,6 +99,37 @@ FORM_BERKAS = {
         "syarat": "",
         "angkatan_wajib": True,
         "simpan": tambah_anggota,
+    },
+    "resertifikasi": {
+        "judul_halaman": "Resertifikasi Welder BNSP",
+        "judul_kartu": "Pendaftaran Resertifikasi (Perpanjangan) Sertifikat Welder BNSP",
+        "pengantar": "Khusus welder yang sudah memegang sertifikat BNSP. Isi data diri dan lampirkan "
+                     "dokumen yang diminta. Panitia akan menghubungi lewat WhatsApp.",
+        "info": [
+            "Jadwal: 7-9 Desember 2026 (3 hari).",
+            "Tanpa biaya sertifikasi.",
+            "Alumni BLKI diprioritaskan; peserta umum boleh mendaftar.",
+            "Kuota terbatas - pendaftaran ditutup bila kuota terpenuhi.",
+        ],
+        "tombol": "Kirim Pendaftaran Resertifikasi",
+        "awalan_berkas": "Resertifikasi BNSP",
+        "pesan_sukses": 'Terima kasih, "{nama}" berhasil didaftarkan untuk resertifikasi welder BNSP. '
+                        'Berkas Anda sudah kami terima.',
+        "syarat": "KTP, sertifikat BNSP lama, ijazah terakhir, pas foto, dan surat keterangan "
+                  "(jenis surat akan dikonfirmasi panitia - boleh menyusul).",
+        "angkatan_wajib": False,
+        "wajib": ["nik", "no_hp", "tempat_lahir", "tanggal_lahir"],
+        "berkas": BERKAS_RESERTIFIKASI,
+        "ekstra": [
+            {"field": "status_peserta", "label": "Status Peserta", "jenis": "pilihan", "wajib": True,
+             "opsi": ["Alumni BLKI", "Umum"]},
+            {"field": "skema_welder", "label": "Skema / Kualifikasi Welder di Sertifikat Lama",
+             "jenis": "teks", "wajib": True, "placeholder": "contoh: Welder SMAW 3G"},
+            {"field": "no_sertifikat", "label": "Nomor Sertifikat BNSP Lama", "jenis": "teks", "wajib": True},
+            {"field": "masa_berlaku", "label": "Masa Berlaku Sertifikat Lama (tanggal habis)",
+             "jenis": "tanggal", "wajib": False},
+        ],
+        "simpan": tambah_resertifikasi,
     },
 }
 
@@ -212,32 +257,53 @@ def _validasi_berkas(file_storage, label, diizinkan):
 def _form_berkas(kunci):
     """Logika bersama form data diri + 5 lampiran (lihat FORM_BERKAS)."""
     k = FORM_BERKAS[kunci]
+    daftar_berkas = k.get("berkas", BERKAS_FORM)
+    ekstra = k.get("ekstra", [])
+    wajib = list(k.get("wajib", []))
+    if k["angkatan_wajib"]:
+        wajib.append("angkatan")
     pesan = ""
     berhasil = False
     nilai = {}
 
     if request.method == "POST":
         nilai = {f: request.form.get(f, "").strip() for f in FIELD_TEKS_BERKAS}
+        for e in ekstra:
+            nilai[e["field"]] = request.form.get(e["field"], "").strip()
+
+        kosong = [LABEL_FIELD.get(f, f) for f in wajib if not nilai.get(f)]
+        kosong += [e["label"] for e in ekstra if e["wajib"] and not nilai[e["field"]]]
+        opsi_salah = [e["label"] for e in ekstra
+                      if e["jenis"] == "pilihan" and nilai[e["field"]] and nilai[e["field"]] not in e["opsi"]]
 
         if not nilai["nama"]:
             pesan = "Nama wajib diisi."
-        elif k["angkatan_wajib"] and not nilai["angkatan"]:
-            pesan = "Angkatan wajib diisi."
+        elif kosong:
+            pesan = "Wajib diisi: " + ", ".join(kosong) + "."
+        elif opsi_salah:
+            pesan = "Pilihan tidak valid: " + ", ".join(opsi_salah) + "."
         elif nilai["nik"] and (not nilai["nik"].isdigit() or len(nilai["nik"]) != 16):
-            pesan = "NIK harus 16 digit angka (atau dikosongkan kalau belum ada)."
+            pesan = "NIK harus 16 digit angka" + ("." if "nik" in wajib else " (atau dikosongkan kalau belum ada).")
         elif not drive_io.siap():
             app.logger.error("DRIVE_SCRIPT_URL / DRIVE_RAHASIA belum diisi - upload berkas form %s ditolak", kunci)
             pesan = "Penyimpanan berkas belum aktif. Silakan hubungi pengelola."
         else:
+            def _ada(f):
+                fs = request.files.get(f)
+                return bool(fs and fs.filename)
             masalah = [m for m in (
-                _validasi_berkas(request.files.get(f), label, ok) for f, label, ok in BERKAS_FORM
+                _validasi_berkas(request.files.get(f), label, ok)
+                for f, label, ok, perlu in daftar_berkas if perlu or _ada(f)
             ) if m]
             if masalah:
                 pesan = " ".join(masalah) + " (Pilih ulang berkas yang bermasalah.)"
             else:
                 try:
                     data = dict(nilai)
-                    for field, label, _ok in BERKAS_FORM:
+                    for field, label, _ok, perlu in daftar_berkas:
+                        if not perlu and not _ada(field):
+                            data[field] = ""
+                            continue
                         data[field] = drive_io.upload_berkas(
                             request.files[field], nilai["nama"], f'{k["awalan_berkas"]} - {label}')
                     k["simpan"](data)
@@ -255,9 +321,10 @@ def _form_berkas(kunci):
                              "(berkas perlu dipilih ulang).")
 
     return render_template("form_berkas.html", pesan=pesan, berhasil=berhasil, nilai=nilai,
-                           berkas=BERKAS_FORM, judul_halaman=k["judul_halaman"],
+                           berkas=daftar_berkas, judul_halaman=k["judul_halaman"],
                            judul_kartu=k["judul_kartu"], pengantar=k["pengantar"],
-                           tombol=k["tombol"], syarat=k["syarat"], angkatan_wajib=k["angkatan_wajib"])
+                           tombol=k["tombol"], syarat=k["syarat"], angkatan_wajib=k["angkatan_wajib"],
+                           wajib=wajib, ekstra=ekstra, info=k.get("info", []))
 
 
 @app.route("/wi-basic", methods=["GET", "POST"])
@@ -268,6 +335,21 @@ def wi_basic():
 @app.route("/anggota", methods=["GET", "POST"])
 def anggota():
     return _form_berkas("anggota")
+
+
+@app.route("/resertifikasi", methods=["GET", "POST"])
+def resertifikasi():
+    return _form_berkas("resertifikasi")
+
+
+@app.route("/admin/resertifikasi")
+@perlu_login
+def admin_resertifikasi():
+    try:
+        rows = baca_semua_resertifikasi()
+    except KonfigurasiBelumLengkap as e:
+        return f"Setup Google Sheets belum selesai: {e}", 500
+    return render_template("admin.html", rows=rows, kolom=KOLOM_RESERTIFIKASI, sheet_url=sheet_url())
 
 
 @app.route("/admin/wi-basic")

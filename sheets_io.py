@@ -113,6 +113,28 @@ KOLOM_ANGGOTA = [
 ]
 _KEY_KE_LABEL_ANGGOTA = _KEY_KE_LABEL_WI_BASIC
 
+# --- Tab "Resertifikasi BNSP" (perpanjangan sertifikat welder BNSP, notulen rapat 27-11-2026) ---
+WORKSHEET_RESERTIFIKASI = "Resertifikasi BNSP"
+KOLOM_RESERTIFIKASI = [
+    "No", "Nama", "Status Peserta", "Angkatan", "NIK", "Tempat Lahir", "Tanggal Lahir",
+    "Pendidikan Terakhir", "Jurusan", "Pekerjaan", "No. HP", "Email",
+    "Pelatihan BLK yang Pernah Diikuti",
+    "Skema / Kualifikasi Welder", "No. Sertifikat BNSP Lama", "Masa Berlaku Sertifikat",
+    "KTP", "Sertifikat BNSP Lama", "Ijazah Terakhir", "Pas Foto", "Surat Keterangan",
+    "Waktu Daftar", "Keterangan",
+]
+_KEY_KE_LABEL_RESERTIFIKASI = {
+    "nama": "Nama", "status_peserta": "Status Peserta", "angkatan": "Angkatan",
+    "nik": "NIK", "tempat_lahir": "Tempat Lahir", "tanggal_lahir": "Tanggal Lahir",
+    "pendidikan": "Pendidikan Terakhir", "jurusan": "Jurusan", "pekerjaan": "Pekerjaan",
+    "no_hp": "No. HP", "email": "Email",
+    "pelatihan_blk": "Pelatihan BLK yang Pernah Diikuti",
+    "skema_welder": "Skema / Kualifikasi Welder", "no_sertifikat": "No. Sertifikat BNSP Lama",
+    "masa_berlaku": "Masa Berlaku Sertifikat",
+    "ktp": "KTP", "sertifikat_bnsp": "Sertifikat BNSP Lama", "ijazah": "Ijazah Terakhir",
+    "pas_foto": "Pas Foto", "surat_keterangan": "Surat Keterangan", "keterangan": "Keterangan",
+}
+
 
 class KonfigurasiBelumLengkap(Exception):
     pass
@@ -231,3 +253,15 @@ def tambah_anggota(data):
     """data: dict dengan key dari _KEY_KE_LABEL_ANGGOTA (berkas = link Drive)."""
     return _dengan_retry(lambda: _tambah_baris_generik(
         WORKSHEET_ANGGOTA, KOLOM_ANGGOTA, _KEY_KE_LABEL_ANGGOTA, data, "Waktu Daftar"))
+
+
+# --- API publik: Resertifikasi welder BNSP ---
+
+def baca_semua_resertifikasi():
+    return _dengan_retry(lambda: _baca_semua_generik(WORKSHEET_RESERTIFIKASI, KOLOM_RESERTIFIKASI))
+
+
+def tambah_resertifikasi(data):
+    """data: dict dengan key dari _KEY_KE_LABEL_RESERTIFIKASI (berkas = link Drive)."""
+    return _dengan_retry(lambda: _tambah_baris_generik(
+        WORKSHEET_RESERTIFIKASI, KOLOM_RESERTIFIKASI, _KEY_KE_LABEL_RESERTIFIKASI, data, "Waktu Daftar"))

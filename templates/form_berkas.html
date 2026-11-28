@@ -7,6 +7,12 @@
   <h2 style="margin-top:0;">{{ judul_kartu }}</h2>
   <p class="hint">{{ pengantar }}</p>
 
+  {% if info %}
+  <ul class="pesan" style="background:#fff8e6;border:1px solid #f0dca8;color:#5b4a14;padding-left:2rem;">
+    {% for baris in info %}<li>{{ baris }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+
   {% if syarat %}
   <div class="pesan" style="background:#eef5f7;border:1px solid #cfe0e6;color:#1f4e5f;">
     <strong>Persyaratan:</strong> {{ syarat }}
@@ -21,18 +27,38 @@
       <label for="nama">Nama Lengkap *</label>
       <input type="text" name="nama" id="nama" value="{{ nilai.nama or '' }}" required>
 
-      <label for="nik">NIK</label>
+      <label for="nik">NIK{% if 'nik' in wajib %} *{% endif %}</label>
       <input type="text" name="nik" id="nik" value="{{ nilai.nik or '' }}"
              inputmode="numeric" pattern="[0-9]{16}" maxlength="16"
-             title="NIK terdiri dari 16 digit angka">
+             title="NIK terdiri dari 16 digit angka"{% if 'nik' in wajib %} required{% endif %}>
       <p class="hint">16 digit sesuai KTP.</p>
 
-      <label for="tempat_lahir">Tempat Lahir</label>
-      <input type="text" name="tempat_lahir" id="tempat_lahir" value="{{ nilai.tempat_lahir or '' }}">
+      <label for="tempat_lahir">Tempat Lahir{% if 'tempat_lahir' in wajib %} *{% endif %}</label>
+      <input type="text" name="tempat_lahir" id="tempat_lahir" value="{{ nilai.tempat_lahir or '' }}"{% if 'tempat_lahir' in wajib %} required{% endif %}>
 
-      <label for="tanggal_lahir">Tanggal Lahir</label>
-      <input type="date" name="tanggal_lahir" id="tanggal_lahir" value="{{ nilai.tanggal_lahir or '' }}">
+      <label for="tanggal_lahir">Tanggal Lahir{% if 'tanggal_lahir' in wajib %} *{% endif %}</label>
+      <input type="date" name="tanggal_lahir" id="tanggal_lahir" value="{{ nilai.tanggal_lahir or '' }}"{% if 'tanggal_lahir' in wajib %} required{% endif %}>
     </fieldset>
+
+    {% if ekstra %}
+    <fieldset>
+      <legend>Data Sertifikat</legend>
+      {% for e in ekstra %}
+      <label for="{{ e.field }}">{{ e.label }}{% if e.wajib %} *{% endif %}</label>
+      {% if e.jenis == 'pilihan' %}
+      <select name="{{ e.field }}" id="{{ e.field }}"{% if e.wajib %} required{% endif %}>
+        <option value="">-- pilih --</option>
+        {% for opsi in e.opsi %}
+        <option value="{{ opsi }}" {{ "selected" if nilai.get(e.field) == opsi else "" }}>{{ opsi }}</option>
+        {% endfor %}
+      </select>
+      {% else %}
+      <input type="{{ 'date' if e.jenis == 'tanggal' else 'text' }}" name="{{ e.field }}" id="{{ e.field }}"
+             value="{{ nilai.get(e.field) or '' }}"{% if e.placeholder %} placeholder="{{ e.placeholder }}"{% endif %}{% if e.wajib %} required{% endif %}>
+      {% endif %}
+      {% endfor %}
+    </fieldset>
+    {% endif %}
 
     <fieldset>
       <legend>Pendidikan</legend>
@@ -57,8 +83,8 @@
       <label for="pekerjaan">Pekerjaan</label>
       <input type="text" name="pekerjaan" id="pekerjaan" value="{{ nilai.pekerjaan or '' }}">
 
-      <label for="no_hp">Nomor HP</label>
-      <input type="tel" name="no_hp" id="no_hp" value="{{ nilai.no_hp or '' }}" placeholder="08xxxxxxxxxx">
+      <label for="no_hp">Nomor HP{% if 'no_hp' in wajib %} (WhatsApp) *{% endif %}</label>
+      <input type="tel" name="no_hp" id="no_hp" value="{{ nilai.no_hp or '' }}" placeholder="08xxxxxxxxxx"{% if 'no_hp' in wajib %} required{% endif %}>
 
       <label for="email">Alamat Email</label>
       <input type="email" name="email" id="email" value="{{ nilai.email or '' }}">
@@ -72,10 +98,10 @@
       <legend>Lampiran Dokumen *</legend>
       <p class="hint" style="margin-top:0;">Format PDF/JPG/PNG, maksimal 3 MB per berkas (foto dan scan dikecilkan
         otomatis). Dokumen disimpan privat dan hanya dilihat pengelola.</p>
-      {% for field, label, ok in berkas %}
-      <label for="{{ field }}">{{ label }} *</label>
+      {% for field, label, ok, perlu in berkas %}
+      <label for="{{ field }}">{{ label }}{{ ' *' if perlu else ' (opsional, boleh menyusul)' }}</label>
       <input type="file" name="{{ field }}" id="{{ field }}"
-             accept="{% for e in ok|sort %}.{{ e }}{% if not loop.last %},{% endif %}{% endfor %}" required>
+             accept="{% for e in ok|sort %}.{{ e }}{% if not loop.last %},{% endif %}{% endfor %}"{% if perlu %} required{% endif %}>
       <p class="hint" style="margin:.2rem 0 0;">Format: {{ ok|sort|join(', ')|upper }}</p>
       {% endfor %}
     </fieldset>
@@ -98,6 +124,8 @@
     ijazah: { sisi: 2000, mutu: 0.8 },
     sertifikat_blki: { sisi: 2000, mutu: 0.8 },
     ktp: { sisi: 2000, mutu: 0.8 },
+    sertifikat_bnsp: { sisi: 2000, mutu: 0.8 },
+    surat_keterangan: { sisi: 2000, mutu: 0.8 },
     pas_foto: { sisi: 1280, mutu: 0.82 }
   };
   var BATAS = 3 * 1024 * 1024;   // sama dengan batas di server
