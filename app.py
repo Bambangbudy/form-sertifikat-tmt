@@ -41,6 +41,7 @@ from sheets_io import (
 )
 from sheets_io import (
     buat_sheet_baru, daftar_sheet, GagalSheet, id_aktif, pindah_aktif, periksa_jembatan,
+    bagikan_sheet, periksa_email,
 )
 from sheets_io import (
     ambil_form, baca_tanggapan, daftar_form, pastikan_tab_tanggapan, simpan_form,
@@ -446,21 +447,64 @@ def admin_sheet():
     return _halaman_sheet()
 
 
+def _baca_bagi(f):
+    """Gmail yang ikut diberi akses dan jenis aksesnya. Email kosong berarti tidak ada yang dibagikan."""
+    bagi_ke = f.get("bagi_ke", "").strip()
+    peran = "lihat" if f.get("peran") == "lihat" else "edit"
+    return bagi_ke, peran
+
+
+def _ket_peran(peran):
+    return "hanya lihat" if peran == "lihat" else "bisa edit"
+
+
 @app.route("/admin/sheet/buat", methods=["POST"])
 @perlu_login
 def admin_sheet_buat():
     nama = " ".join(request.form.get("nama_sheet", "").split())
     if not 3 <= len(nama) <= 100:
         return _halaman_sheet("Nama Google Sheet harus 3 sampai 100 karakter.", "error")
+    bagi_ke, peran = _baca_bagi(request.form)
     try:
+        if bagi_ke:
+            bagi_ke = periksa_email(bagi_ke)
         hasil = buat_sheet_baru(nama)
     except (KonfigurasiBelumLengkap, GagalSheet) as e:
         return _halaman_sheet(f"Google Sheet belum berhasil dibuat. {e}", "error")
     except Exception:
         app.logger.exception("Gagal membuat Google Sheet baru")
         return _halaman_sheet("Google Sheet belum berhasil dibuat karena gangguan sementara. Coba lagi.", "error")
-    return _halaman_sheet(f'Google Sheet "{nama}" sudah dibuat dan jadi sheet aktif. '
-                          f'Pendaftaran baru dari semua form masuk ke sana. Link: {hasil["url"]}', "ok")
+    pesan = (f'Google Sheet "{nama}" sudah dibuat dan jadi sheet aktif. '
+             f'Pendaftaran baru dari semua form masuk ke sana. Link: {hasil["url"]}')
+    if not bagi_ke:
+        return _halaman_sheet(pesan, "ok")
+    try:
+        bagikan_sheet(hasil["id"], bagi_ke, peran)
+    except (KonfigurasiBelumLengkap, GagalSheet) as e:
+        return _halaman_sheet(f"{pesan} Tapi belum bisa dibagikan ke {bagi_ke}. {e}", "error")
+    except Exception:
+        app.logger.exception("Gagal membagikan Google Sheet baru")
+        return _halaman_sheet(f"{pesan} Tapi belum bisa dibagikan ke {bagi_ke} karena gangguan sementara.", "error")
+    return _halaman_sheet(f"{pesan} Akses {_ket_peran(peran)} sudah diberikan ke {bagi_ke}.", "ok")
+
+
+@app.route("/admin/sheet/bagi", methods=["POST"])
+@perlu_login
+def admin_sheet_bagi():
+    bagi_ke, peran = _baca_bagi(request.form)
+    try:
+        sid = id_aktif()
+        if not sid:
+            raise GagalSheet("Belum ada sheet aktif.")
+        bagi_ke = periksa_email(bagi_ke)
+        bagikan_sheet(sid, bagi_ke, peran)
+    except (KonfigurasiBelumLengkap, GagalSheet) as e:
+        return _halaman_sheet(f"Akses belum bisa diberikan. {e}", "error")
+    except Exception:
+        app.logger.exception("Gagal membagikan sheet aktif")
+        return _halaman_sheet("Akses belum bisa diberikan karena gangguan sementara. Coba lagi.", "error")
+    return _halaman_sheet(f"Akses {_ket_peran(peran)} sudah diberikan ke {bagi_ke}. "
+                          "Sheet aktif ini sekarang bisa dibuka Gmail tersebut.", "ok")
 
 
 @app.route("/admin/sheet/aktifkan", methods=["POST"])

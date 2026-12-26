@@ -19,6 +19,18 @@
   {% if aktif %}
     <p style="margin:0 0 12px;font-size:.9rem;">Semua pendaftaran baru dari setiap form masuk ke sheet ini.</p>
     <a class="btn" style="margin-top:0;display:inline-block;text-decoration:none;" href="https://docs.google.com/spreadsheets/d/{{ aktif }}/edit" target="_blank" rel="noopener">Buka Google Sheet aktif</a>
+    {% if jembatan_siap %}
+    <form method="post" action="{{ url_for('admin_sheet_bagi') }}" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+      <label for="bagi_aktif">Bagikan sheet aktif ke Gmail</label>
+      <input type="email" id="bagi_aktif" name="bagi_ke" maxlength="120" placeholder="nama@gmail.com" required>
+      <select name="peran" style="margin-bottom:10px;">
+        <option value="edit">Bisa edit</option>
+        <option value="lihat">Hanya lihat</option>
+      </select>
+      <button class="btn" type="submit" style="margin-top:0;">Bagikan</button>
+      <p class="hint" style="margin:8px 0 0;">Gmail ini bisa melihat semua tab di sheet, termasuk data pendaftar dari semua form.</p>
+    </form>
+    {% endif %}
   {% else %}
     <p class="hint">Belum ada sheet aktif. Isi config.GOOGLE_SHEET_ID dulu.</p>
   {% endif %}
@@ -31,6 +43,13 @@
   <form method="post" action="{{ url_for('admin_sheet_buat') }}" onsubmit="return confirm('Buat Google Sheet baru dan jadikan aktif? Pendaftaran baru akan masuk ke sheet ini.');">
     <label for="nama_sheet">Nama Google Sheet</label>
     <input type="text" id="nama_sheet" name="nama_sheet" maxlength="100" minlength="3" required placeholder="contoh: TMT WI Standard Januari 2027">
+    <label for="bagi_baru">Gmail admin yang juga diberi akses (opsional)</label>
+    <input type="email" id="bagi_baru" name="bagi_ke" maxlength="120" placeholder="nama@gmail.com">
+    <select name="peran" style="margin-bottom:10px;">
+      <option value="edit">Bisa edit</option>
+      <option value="lihat">Hanya lihat</option>
+    </select>
+    <p class="hint" style="margin:0 0 10px;">Sheet tetap atas nama akun jembatan. Gmail yang diisi di sini ikut diberi akses ke sheet itu.</p>
     <button class="btn" type="submit">Buat Google Sheet baru</button>
   </form>
   {% else %}
@@ -39,6 +58,15 @@
   <form method="post" action="{{ url_for('admin_sheet_tes') }}" style="margin-top:12px;">
     <button class="btn" type="submit" style="margin-top:0;background:#fff;color:var(--accent);border:1px solid var(--accent);">Tes jembatan Sheet</button>
   </form>
+  <details style="margin-top:12px;">
+    <summary style="cursor:pointer;font-size:.9rem;">Cara memperbarui jembatan (sekali saja, untuk fitur berbagi akses)</summary>
+    <ol class="hint" style="margin:8px 0 0;padding-left:20px;">
+      <li>Buka script.google.com, lalu buka project "Jembatan Sheet TMT" di akun Anda.</li>
+      <li>Ganti isi editor dengan isi terbaru file apps-script-sheet.gs dari folder form-sertifikat-tmt, lalu klik Save.</li>
+      <li>Klik Deploy, lalu Manage deployments. Klik ikon pensil, pilih Version: New version, lalu klik Deploy.</li>
+      <li>URL Web app tetap sama, jadi tidak ada yang perlu diubah di Render.</li>
+    </ol>
+  </details>
 </div>
 
 <div class="card">

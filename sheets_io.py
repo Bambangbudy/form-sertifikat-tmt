@@ -287,6 +287,31 @@ def periksa_jembatan():
     _panggil_jembatan({"aksi": "cek"})
 
 
+def periksa_email(email):
+    """Pastikan alamat email punya bentuk dasar yang benar, misalnya nama@gmail.com. Return huruf kecil."""
+    email = str(email or "").strip()
+    nama, _, domain = email.partition("@")
+    if not nama or not domain or "@" in domain or any(c.isspace() for c in email):
+        raise GagalSheet("Email Gmail tidak valid.")
+    if "." not in domain or domain.startswith(".") or domain.endswith("."):
+        raise GagalSheet("Email Gmail tidak valid.")
+    return email.lower()
+
+
+def bagikan_sheet(sid, email, peran="edit"):
+    """Minta jembatan memberi akses ke sheet ini: "edit" atau "lihat". Sheet tetap milik akun jembatan."""
+    email = periksa_email(email)
+    if peran not in ("edit", "lihat"):
+        raise GagalSheet("Pilihan akses tidak dikenal.")
+    try:
+        _panggil_jembatan({"aksi": "bagi", "sid": str(sid or ""), "email": email, "peran": peran})
+    except GagalSheet as e:
+        if "aksi tidak dikenal" in str(e):
+            raise GagalSheet("Jembatan Sheet belum diperbarui untuk fitur berbagi akses. "
+                             "Perbarui skrip jembatan dulu (lihat petunjuk di halaman ini).") from e
+        raise
+
+
 def _siapkan_tab(sh):
     """Sheet baru: Sheet1 bawaan jadi tab form pertama, sisanya ditambah. Setiap tab diberi baris judul."""
     nama_pertama, kolom_pertama = TAB_FORM[0]
