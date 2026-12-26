@@ -45,7 +45,7 @@ from sheets_io import (
 )
 from sheets_io import (
     ambil_form, baca_tanggapan, daftar_form, pastikan_tab_tanggapan, simpan_form,
-    tulis_tanggapan, ubah_aktif_form,
+    tulis_tanggapan, ubah_aktif_form, buat_sheet_form, url_sheet,
 )
 
 PERSYARATAN_TMT = {
@@ -624,6 +624,9 @@ def _builder_form(kode=None):
             return "Form belum bisa dibaca karena gangguan sementara.", 500
         if rec is None:
             abort(404)
+    sid_rec = str(rec.get("ID Sheet", "") or "").strip() if rec else ""
+    sheet_form_url = url_sheet(sid_rec) if sid_rec else ""
+    bagi_ke, peran = _baca_bagi(request.form) if request.method == "POST" else ("", "edit")
     galat, pesan = [], ""
     if request.method == "POST":
         nama, definisi, galat = _definisi_dari_form(request.form)
@@ -634,16 +637,28 @@ def _builder_form(kode=None):
                 definisi_json = json.dumps(definisi, ensure_ascii=False)
                 status = "ya" if aktif else "tidak"
                 if kode is None:
-                    kode = _kode_unik(nama)
-                    simpan_form(kode, nama, status, definisi_json, baru=True)
+                    if bagi_ke:
+                        bagi_ke = periksa_email(bagi_ke)
+                    kode_baru = _kode_unik(nama)
+                    sid = buat_sheet_form(nama, _kolom_tanggapan(definisi))
+                    simpan_form(kode_baru, nama, status, definisi_json, baru=True, sheet_id=sid)
+                    kode = kode_baru
+                    sheet_form_url = url_sheet(sid)
+                    pesan = f"Form disimpan. Google Sheet untuk form ini: {sheet_form_url}"
+                    if bagi_ke:
+                        try:
+                            bagikan_sheet(sid, bagi_ke, peran)
+                            pesan += f" Akses {_ket_peran(peran)} sudah diberikan ke {bagi_ke}."
+                        except (KonfigurasiBelumLengkap, GagalSheet) as e:
+                            pesan += f" Tapi belum bisa dibagikan ke {bagi_ke}: {e}"
                 else:
                     simpan_form(kode, nama, status, definisi_json, baru=False)
-                pesan = "Form disimpan."
-                try:
-                    pastikan_tab_tanggapan(kode, _kolom_tanggapan(definisi))
-                except Exception:
-                    app.logger.exception("Tab tanggapan form %s belum siap", kode)
-                    pesan += " Tab tanggapan di sheet aktif belum disiapkan; akan dibuat saat pendaftar pertama masuk."
+                    pesan = "Form disimpan."
+                    try:
+                        pastikan_tab_tanggapan(kode, _kolom_tanggapan(definisi), sid=sid_rec or None)
+                    except Exception:
+                        app.logger.exception("Tab tanggapan form %s belum siap", kode)
+                        pesan += " Tab tanggapan belum disiapkan; akan dibuat saat pendaftar pertama masuk."
             except (KonfigurasiBelumLengkap, GagalSheet) as e:
                 galat = [str(e)]
             except Exception:
@@ -662,7 +677,8 @@ def _builder_form(kode=None):
     return render_template("admin_form_edit.html", kode=kode, nama=nama, aktif=aktif,
                            pengantar=definisi.get("pengantar", ""), baris=baris, galat=galat, pesan=pesan,
                            TIPE_PERTANYAAN=TIPE_PERTANYAAN, MAKS_PERTANYAAN=MAKS_PERTANYAAN,
-                           timpa=timpa, pengenal=pengenal)
+                           timpa=timpa, pengenal=pengenal, sheet_form_url=sheet_form_url,
+                           bagi_ke=bagi_ke, peran=peran)
 
 
 def _periksa_pertanyaan(pertanyaan, nilai):
@@ -780,7 +796,8 @@ def form_dinamis(kode):
                     else:
                         data[p["label"]] = nilai.get(p["kunci"], "")
                 hasil = tulis_tanggapan(kode, _kolom_tanggapan(definisi), data,
-                                        timpa_pada=_pengenal_timpa(definisi))
+                                        timpa_pada=_pengenal_timpa(definisi),
+                                        sid=(rec.get("ID Sheet") or "").strip() or None)
                 berhasil, nilai = True, {}
                 jenis_pesan = "ok"
                 if hasil == "diperbarui":
@@ -852,10 +869,12 @@ def admin_form_tanggapan(kode):
         if rec is None:
             abort(404)
         kolom = _kolom_tanggapan(json.loads(rec.get("Definisi") or "{}"))
-        rows = baca_tanggapan(kode, kolom)
+        sid = (rec.get("ID Sheet") or "").strip()
+        rows = baca_tanggapan(kode, kolom, sid=sid or None)
     except KonfigurasiBelumLengkap as e:
         return f"Setup Google Sheets belum selesai: {e}", 500
-    return render_template("admin.html", rows=rows, kolom=kolom, sheet_url=sheet_url())
+    return render_template("admin.html", rows=rows, kolom=kolom,
+                           sheet_url=url_sheet(sid) if sid else sheet_url())
 
 
 def _ip_lokal():

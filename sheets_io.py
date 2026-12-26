@@ -415,7 +415,7 @@ def pindah_aktif(sid):
 # --- Form buatan admin (dinamis). Definisi form ada di tab "Daftar Form" pada sheet utama.
 # Tanggapan tiap form masuk ke tab "F-<kode>" pada sheet yang sedang aktif. ---
 NAMA_TAB_FORM = "Daftar Form"
-KOLOM_FORM = ["Kode", "Nama", "Aktif", "Dibuat", "Definisi"]
+KOLOM_FORM = ["Kode", "Nama", "Aktif", "Dibuat", "Definisi", "ID Sheet"]
 _FORM_KODE = KOLOM_FORM.index("Kode")
 _FORM_NAMA = KOLOM_FORM.index("Nama")
 _FORM_AKTIF = KOLOM_FORM.index("Aktif")
@@ -463,16 +463,74 @@ def _cari_baris_form(ws, kode):
     return None
 
 
-def simpan_form(kode, nama, aktif, definisi_json, baru):
-    """Tambah form baru (baru=True) atau ubah form yang sudah ada. aktif: "ya" atau "tidak"."""
+NAMA_TAB_TANGGAPAN = "Tanggapan"
+
+
+def url_sheet(sid):
+    """Alamat Google Sheet dari ID-nya."""
+    return f"https://docs.google.com/spreadsheets/d/{sid}/edit"
+
+
+def _pastikan_kolom_sheet_form(ws):
+    """Tab Daftar Form yang dibuat sebelum kolom ID Sheet ada: tambahkan judulnya sekali."""
+    header = ws.row_values(1)
+    if "ID Sheet" not in header:
+        ws.update_cell(1, len(header) + 1, "ID Sheet")
+
+
+def buat_sheet_form(judul, kolom):
+    """Buat Google Sheet khusus satu form lewat jembatan (sheet dimiliki akun jembatan), lalu tulis judul kolom
+    di tab pertama. Return ID sheet. Dipanggil sebelum form disimpan, jadi kalau gagal tidak ada form tersimpan."""
+    judul = " ".join(str(judul or "").split())[:100]
+    if len(judul) < 3:
+        raise GagalSheet("Nama form minimal 3 karakter.")
+    hasil = _panggil_jembatan({"aksi": "buat_sheet", "judul": f"Form - {judul}"[:100],
+                               "editor": _email_service_account()})
+    sid = str(hasil.get("id") or "").strip()
+    if not sid:
+        raise GagalSheet("Jembatan tidak mengembalikan ID Google Sheet baru.")
+    url = url_sheet(sid)
+    sh, galat = None, None
+    for percobaan in range(4):
+        # Izin Drive kadang baru terbaca beberapa detik setelah dibagikan, jadi coba beberapa kali.
+        try:
+            sh = _buka(sid)
+            break
+        except KonfigurasiBelumLengkap as e:
+            galat = e
+            if percobaan < 3:
+                time.sleep(2)
+    if sh is None:
+        raise GagalSheet(f"Google Sheet form sudah dibuat ({url}) tapi belum bisa diakses service account. {galat}")
+    try:
+        ws = sh.sheet1
+        ws.update_title(NAMA_TAB_TANGGAPAN)
+        ws.append_row(kolom, value_input_option="RAW")
+    except Exception as e:
+        raise GagalSheet(f"Google Sheet form sudah dibuat ({url}) tapi belum selesai disiapkan: {str(e)[:200]}. "
+                         "Hapus sheet itu di Drive kalau tidak dipakai.")
+    return sid
+
+
+def _tab_tanggapan(kode, kolom, sid):
+    """Tab tempat tanggapan form disimpan: sheet sendiri (kalau ada sid), atau tab F-<kode> di sheet aktif."""
+    if sid:
+        return _buka(sid).sheet1
+    return _worksheet(nama_tab_tanggapan(kode), kolom)
+
+
+def simpan_form(kode, nama, aktif, definisi_json, baru, sheet_id=""):
+    """Tambah form baru (baru=True) atau ubah form yang sudah ada. aktif: "ya" atau "tidak".
+    sheet_id: Google Sheet khusus form itu. Kosong untuk form lama, yang memakai sheet aktif."""
     with _lock:
         ws = _tab_form(_buka(config.GOOGLE_SHEET_ID), buat=True)
         nomor = _cari_baris_form(ws, kode)
         if baru:
             if nomor is not None:
                 raise GagalSheet("Kode form itu sudah dipakai. Ganti nama form.")
-            ws.append_row([kode, nama, aktif, datetime.now().strftime("%Y-%m-%d %H:%M"), definisi_json],
-                          value_input_option="RAW")
+            _pastikan_kolom_sheet_form(ws)
+            ws.append_row([kode, nama, aktif, datetime.now().strftime("%Y-%m-%d %H:%M"), definisi_json,
+                           sheet_id or ""], value_input_option="RAW")
             return
         if nomor is None:
             raise GagalSheet("Form itu tidak ditemukan.")
@@ -490,10 +548,10 @@ def ubah_aktif_form(kode, aktif):
         ws.update_cell(nomor, _FORM_AKTIF + 1, aktif)
 
 
-def pastikan_tab_tanggapan(kode, kolom):
-    """Tab tanggapan form ada di sheet aktif, dan header-nya memuat semua kolom form."""
+def pastikan_tab_tanggapan(kode, kolom, sid=None):
+    """Tab tanggapan form ada, dan header-nya memuat semua kolom form. Tanpa sid: tab di sheet aktif (form lama)."""
     with _lock:
-        ws = _worksheet(nama_tab_tanggapan(kode), kolom)
+        ws = _tab_tanggapan(kode, kolom, sid)
         header = ws.row_values(1)
         for k in kolom:
             if k not in header:
@@ -526,14 +584,15 @@ def _nomor_tanggapan_sama(semua, idx, nilai):
     return None
 
 
-def tulis_tanggapan(kode, kolom, data, timpa_pada=None):
+def tulis_tanggapan(kode, kolom, data, timpa_pada=None, sid=None):
     """Simpan satu tanggapan. data: dict label -> nilai (lampiran berisi link Drive).
     timpa_pada: label kolom pengenal. Kalau nilainya sama dengan tanggapan yang sudah ada,
     baris itu diperbarui: No tetap, isian yang kosong tetap memakai nilai lama.
+    sid: Google Sheet khusus form (kosong untuk form lama, yang memakai sheet aktif).
     Return "baru" atau "diperbarui"."""
     def _tulis():
         with _lock:
-            ws = _worksheet(nama_tab_tanggapan(kode), kolom)
+            ws = _tab_tanggapan(kode, kolom, sid)
             header = ws.row_values(1)
             for k in kolom:
                 if k not in header:
@@ -563,10 +622,10 @@ def tulis_tanggapan(kode, kolom, data, timpa_pada=None):
     return _dengan_retry(_tulis)
 
 
-def baca_tanggapan(kode, kolom):
+def baca_tanggapan(kode, kolom, sid=None):
     def _baca():
         with _lock:
-            ws = _worksheet(nama_tab_tanggapan(kode), kolom)
+            ws = _tab_tanggapan(kode, kolom, sid)
             return ws.get_all_records(numericise_ignore=["all"])
     return _dengan_retry(_baca)
 

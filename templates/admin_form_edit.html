@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Buat Form - Pendaftaran Sertifikat{% endblock %}
+{% block title %}{{ "Ubah form" if kode else "Buat form baru" }} - Pendaftaran Sertifikat{% endblock %}
 {% block main_class %}wrap-lebar{% endblock %}
 {% block nav %}
   <a href="{{ url_for('admin') }}">Data Pendaftaran</a>
@@ -8,18 +8,51 @@
   <a href="{{ url_for('logout') }}">Logout</a>
 {% endblock %}
 {% block content %}
-<p><a href="{{ url_for('admin_form') }}">&larr; Kembali ke daftar form</a></p>
+<style>
+  .fe-kepala { display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:8px 16px; margin:0 0 14px; }
+  .fe-kepala h2 { margin:0; font-size:1.2rem; }
+  .fe-kepala .hint { margin:6px 0 0; }
+  .fe-bagian { background:#fff; border:1px solid var(--border); border-radius:10px; padding:18px 20px; margin-bottom:14px; }
+  .fe-bagian h3 { margin:0 0 10px; font-size:.96rem; }
+  .fe-bagian h3 small { font-weight:400; color:var(--muted); font-size:.8rem; }
+  .fe-kotak { display:flex; align-items:flex-start; gap:10px; border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin:0 0 8px; font-weight:400; font-size:.88rem; cursor:pointer; }
+  .fe-kotak input[type=checkbox] { width:auto; margin-top:3px; flex:none; }
+  .fe-kotak small { display:block; color:var(--muted); font-size:.78rem; margin-top:2px; }
+  .fe-tabel th, .fe-tabel td { white-space:normal; vertical-align:middle; }
+  .fe-tabel th { white-space:nowrap; }
+  .fe-tabel input[type=text], .fe-tabel select { font-size:.85rem; padding:7px 8px; }
+  .fe-tabel .no { width:46px; text-align:center; color:var(--muted); }
+  .fe-tabel .wajib { width:76px; text-align:center; }
+  .fe-tabel .wajib input { width:auto; }
+  .fe-tabel tr.fe-nonaktif td { opacity:.5; }
+  .fe-cara { margin-top:10px; font-size:.84rem; }
+  .fe-cara summary { cursor:pointer; color:var(--accent); }
+  .fe-cara ul { margin:8px 0 0; padding-left:18px; color:var(--muted); }
+  .fe-aksi { position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--border); padding:12px 0; display:flex; justify-content:flex-end; align-items:center; gap:14px; }
+  .fe-aksi .btn { margin-top:0; }
+  .fe-batal { color:var(--muted); font-size:.9rem; }
+</style>
 
+<p style="margin:0 0 10px;"><a href="{{ url_for('admin_form') }}">&larr; Kembali ke daftar form</a></p>
 {% if pesan %}<div class="pesan ok">{{ pesan }}</div>{% endif %}
 {% for g in galat %}<div class="pesan error">{{ g }}</div>{% endfor %}
 
-<div class="card">
-  <h2 style="margin:0 0 6px;font-size:1rem;">{{ "Ubah form" if kode else "Buat form baru" }}</h2>
-  {% if kode %}
-    <p class="hint" style="margin:0 0 10px;">Link pendaftaran: <a href="{{ url_for('form_dinamis', kode=kode, _external=True) }}" target="_blank" rel="noopener">{{ url_for('form_dinamis', kode=kode, _external=True) }}</a>
-      &middot; <a href="{{ url_for('admin_form_tanggapan', kode=kode) }}">Lihat tanggapan</a></p>
-  {% endif %}
-  <form method="post">
+<div class="fe-kepala">
+  <div>
+    <h2>{{ "Ubah form" if kode else "Buat form baru" }}</h2>
+    {% if kode %}
+    <p class="hint">
+      Link pendaftaran: <a href="{{ url_for('form_dinamis', kode=kode, _external=True) }}" target="_blank" rel="noopener">{{ url_for('form_dinamis', kode=kode, _external=True) }}</a>
+      &middot; <a href="{{ url_for('admin_form_tanggapan', kode=kode) }}">Lihat tanggapan</a>
+      {% if sheet_form_url %}&middot; <a href="{{ sheet_form_url }}" target="_blank" rel="noopener">Buka Google Sheet form ini</a>{% endif %}
+    </p>
+    {% endif %}
+  </div>
+</div>
+
+<form method="post">
+  <div class="fe-bagian">
+    <h3>Pengaturan</h3>
     <label for="nama">Nama form *</label>
     <input type="text" id="nama" name="nama" minlength="3" maxlength="100" required value="{{ nama }}"
       placeholder="contoh: Pendaftaran Pelatihan Las Januari 2027">
@@ -28,52 +61,87 @@
     <textarea id="pengantar" name="pengantar" rows="3" maxlength="1000"
       style="width:100%;padding:9px 10px;border:1px solid var(--border);border-radius:6px;font-size:.9rem;font-family:inherit;">{{ pengantar }}</textarea>
 
-    <label style="display:flex;align-items:center;gap:8px;font-weight:400;">
-      <input type="checkbox" name="aktif" value="1" style="width:auto;" {% if aktif %}checked{% endif %}>
-      Formulir ini aktif (pendaftar bisa mengisi)
-    </label>
+    <div style="margin-top:14px;">
+      <label class="fe-kotak">
+        <input type="checkbox" name="aktif" value="1" {% if aktif %}checked{% endif %}>
+        <span>Formulir aktif<small>Pendaftar bisa mengisi. Kalau tidak dicentang, formulir ditutup.</small></span>
+      </label>
+      <label class="fe-kotak">
+        <input type="checkbox" name="timpa" value="1" {% if timpa %}checked{% endif %}>
+        <span>Timpa data lama kalau pendaftar yang sama mengisi lagi<small>Pengenal pendaftar: isian <b>Teks</b> paling atas. Sekarang: <b>{{ pengenal or "belum ada isian Teks" }}</b>. Data lama diperbarui, tidak dibuat baris baru.</small></span>
+      </label>
+    </div>
 
-    <label style="display:flex;align-items:flex-start;gap:8px;font-weight:400;">
-      <input type="checkbox" name="timpa" value="1" style="width:auto;margin-top:4px;" {% if timpa %}checked{% endif %}>
-      <span>Kalau pendaftar yang sama mengisi lagi, data lamanya ditimpa dan diperbarui (tidak dibuat baris baru).
-        <span class="hint" style="display:block;">Pengenal pendaftar: isian <b>Teks</b> paling atas. Sekarang: <b>{{ pengenal or "belum ada isian Teks" }}</b>.</span>
-      </span>
-    </label>
-
-    <fieldset>
-      <legend>Pertanyaan (maksimal {{ MAKS_PERTANYAAN }}, urut dari atas)</legend>
-      <p class="hint" style="margin:0 0 8px;">
-        <b>Teks</b> = kotak isian yang diketik pendaftar.
-        <b>Pilihan</b> = pendaftar memilih satu dari daftar (tulis pilihannya dipisah koma, minimal dua).
-        <b>File</b> = pendaftar melampirkan berkas PDF, JPG, atau PNG.
-        Kosongkan baris yang tidak dipakai.
-      </p>
-      <div class="table-scroll" style="max-height:none;">
-        <table class="admin" style="width:100%;">
-          <thead><tr><th>No</th><th>Pertanyaan</th><th>Tipe</th><th>Wajib</th><th>Pilihan (untuk tipe Pilihan)</th></tr></thead>
-          <tbody>
-            {% for r in baris %}
-            <tr>
-              <td>{{ loop.index }}</td>
-              <td><input type="text" name="label_{{ loop.index }}" maxlength="80" value="{{ r.label }}" style="min-width:180px;"></td>
-              <td>
-                <select name="tipe_{{ loop.index }}">
-                  {% for k, v in TIPE_PERTANYAAN.items() %}
-                    <option value="{{ k }}" {% if r.tipe == k %}selected{% endif %}>{{ v }}</option>
-                  {% endfor %}
-                </select>
-              </td>
-              <td><input type="checkbox" name="wajib_{{ loop.index }}" value="1" style="width:auto;" {% if r.wajib %}checked{% endif %}></td>
-              <td><input type="text" name="opsi_{{ loop.index }}" maxlength="300" value="{{ r.opsi }}" style="min-width:180px;"></td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+    {% if not kode %}
+    <div style="margin-top:6px;">
+      <label for="bagi_ke">Gmail yang juga diberi akses ke Google Sheet form ini (opsional)</label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+        <input type="email" id="bagi_ke" name="bagi_ke" maxlength="120" value="{{ bagi_ke }}" placeholder="nama@gmail.com" style="flex:1 1 260px;">
+        <select name="peran" style="flex:0 0 auto;width:auto;">
+          <option value="edit" {% if peran != "lihat" %}selected{% endif %}>Bisa edit</option>
+          <option value="lihat" {% if peran == "lihat" %}selected{% endif %}>Hanya lihat</option>
+        </select>
       </div>
-    </fieldset>
+      <p class="hint" style="margin:6px 0 0;">Google Sheet dibuat otomatis untuk setiap form baru. Sheet tetap atas nama akun jembatan (akun Anda).</p>
+    </div>
+    {% endif %}
+  </div>
 
-    <p class="hint" style="margin:8px 0 0;">Mengubah nama pertanyaan tidak mengubah kolom lama di sheet. Kolom baru ditambahkan di sebelah kanan.</p>
+  <div class="fe-bagian">
+    <h3>Pertanyaan <small>maksimal {{ MAKS_PERTANYAAN }}, urut dari atas. Kosongkan baris yang tidak dipakai.</small></h3>
+    <div class="table-scroll" style="max-height:none;">
+      <table class="admin fe-tabel" style="width:100%;">
+        <thead><tr><th class="no">No</th><th>Pertanyaan</th><th>Tipe</th><th class="wajib">Wajib</th><th>Pilihan (untuk tipe Pilihan)</th></tr></thead>
+        <tbody>
+          {% for r in baris %}
+          <tr>
+            <td class="no">{{ loop.index }}</td>
+            <td><input type="text" name="label_{{ loop.index }}" maxlength="80" value="{{ r.label }}" placeholder="Nama pertanyaan" style="min-width:200px;"></td>
+            <td>
+              <select name="tipe_{{ loop.index }}">
+                {% for k, v in TIPE_PERTANYAAN.items() %}
+                  <option value="{{ k }}" {% if r.tipe == k %}selected{% endif %}>{{ v }}</option>
+                {% endfor %}
+              </select>
+            </td>
+            <td class="wajib"><input type="checkbox" name="wajib_{{ loop.index }}" value="1" {% if r.wajib %}checked{% endif %}></td>
+            <td><input type="text" name="opsi_{{ loop.index }}" maxlength="300" value="{{ r.opsi }}" placeholder="contoh: Las, Bubut" style="min-width:200px;"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <details class="fe-cara">
+      <summary>Cara mengisi tipe pertanyaan</summary>
+      <ul>
+        <li><b>Teks</b>: kotak isian yang diketik pendaftar.</li>
+        <li><b>Pilihan</b>: pendaftar memilih satu dari daftar. Tulis pilihannya dipisah koma, minimal dua.</li>
+        <li><b>File</b>: pendaftar melampirkan berkas PDF, JPG, atau PNG.</li>
+      </ul>
+      <p style="margin:8px 0 0;color:var(--muted);">Mengubah nama pertanyaan tidak mengubah kolom lama di sheet. Kolom baru ditambahkan di sebelah kanan.</p>
+    </details>
+  </div>
+
+  <div class="fe-aksi">
+    <a class="fe-batal" href="{{ url_for('admin_form') }}">Batal</a>
     <button class="btn" type="submit">Simpan form</button>
-  </form>
-</div>
+  </div>
+</form>
+
+<script>
+  (function () {
+    function segarkan(baris) {
+      var tipe = baris.querySelector('select');
+      var opsi = baris.querySelector('input[name^="opsi_"]');
+      if (!tipe || !opsi) { return; }
+      var pilihan = tipe.value === 'pilihan';
+      opsi.readOnly = !pilihan;
+      baris.classList.toggle('fe-nonaktif', !pilihan);
+    }
+    document.querySelectorAll('.fe-tabel tbody tr').forEach(function (baris) {
+      segarkan(baris);
+      baris.querySelector('select').addEventListener('change', function () { segarkan(baris); });
+    });
+  })();
+</script>
 {% endblock %}
