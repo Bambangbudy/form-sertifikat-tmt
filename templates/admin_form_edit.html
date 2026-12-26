@@ -11,7 +11,8 @@
 <style>
   .fe-kepala { display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:8px 16px; margin:0 0 14px; }
   .fe-kepala h2 { margin:0; font-size:1.2rem; }
-  .fe-kepala .hint { margin:6px 0 0; }
+  .fe-tautan { display:flex; flex-wrap:wrap; gap:4px 16px; margin:8px 0 0; font-size:.82rem; color:var(--muted); }
+  .fe-tautan a { color:var(--accent); overflow-wrap:anywhere; }
   .fe-bagian { background:#fff; border:1px solid var(--border); border-radius:10px; padding:18px 20px; margin-bottom:14px; }
   .fe-bagian h3 { margin:0 0 10px; font-size:.96rem; }
   .fe-bagian h3 small { font-weight:400; color:var(--muted); font-size:.8rem; }
@@ -21,6 +22,7 @@
   .fe-tabel th, .fe-tabel td { white-space:normal; vertical-align:middle; }
   .fe-tabel th { white-space:nowrap; }
   .fe-tabel input[type=text], .fe-tabel select { font-size:.85rem; padding:7px 8px; }
+  .fe-tabel input[type=text] { min-width:180px; }
   .fe-tabel .no { width:46px; text-align:center; color:var(--muted); }
   .fe-tabel .wajib { width:76px; text-align:center; }
   .fe-tabel .wajib input { width:auto; }
@@ -31,6 +33,26 @@
   .fe-aksi { position:sticky; bottom:0; background:var(--bg); border-top:1px solid var(--border); padding:12px 0; display:flex; justify-content:flex-end; align-items:center; gap:14px; }
   .fe-aksi .btn { margin-top:0; }
   .fe-batal { color:var(--muted); font-size:.9rem; }
+  @media (max-width:640px) {
+    header { flex-direction:column; align-items:flex-start; }
+    header nav { width:100%; display:flex; flex-wrap:nowrap; overflow-x:auto; gap:6px; padding-bottom:4px; }
+    header nav a { flex:0 0 auto; margin-left:0; white-space:nowrap; }
+    main.wrap-lebar { padding:0 12px 40px; }
+    .fe-bagian { padding:14px; }
+    .fe-tabel thead { display:none; }
+    .fe-tabel, .fe-tabel tbody, .fe-tabel tr, .fe-tabel td { display:block; width:100%; }
+    .fe-tabel tr { background:#fff; border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin:0 0 10px; }
+    .fe-tabel td { border:0; padding:6px 0; display:flex; align-items:center; gap:10px; }
+    .fe-tabel td.no { display:block; width:auto; text-align:left; font-weight:700; color:var(--accent); padding-bottom:4px; }
+    .fe-tabel td.no::before { content:"Pertanyaan "; font-weight:600; color:var(--muted); }
+    .fe-tabel td:not(.no)::before { content:attr(data-label); flex:0 0 74px; font-size:.76rem; color:var(--muted); }
+    .fe-tabel td input[type=text], .fe-tabel td select { flex:1 1 auto; min-width:0; width:auto; }
+    .fe-tabel td.wajib { width:100%; }
+    .fe-tabel td.wajib input { width:auto; }
+    .fe-tabel tr.fe-nonaktif td:not(.no):not(.wajib) { opacity:.55; }
+    .fe-aksi { justify-content:stretch; }
+    .fe-aksi .btn { flex:1 1 auto; text-align:center; }
+  }
 </style>
 
 <p style="margin:0 0 10px;"><a href="{{ url_for('admin_form') }}">&larr; Kembali ke daftar form</a></p>
@@ -41,11 +63,11 @@
   <div>
     <h2>{{ "Ubah form" if kode else "Buat form baru" }}</h2>
     {% if kode %}
-    <p class="hint">
-      Link pendaftaran: <a href="{{ url_for('form_dinamis', kode=kode, _external=True) }}" target="_blank" rel="noopener">{{ url_for('form_dinamis', kode=kode, _external=True) }}</a>
-      &middot; <a href="{{ url_for('admin_form_tanggapan', kode=kode) }}">Lihat tanggapan</a>
-      {% if sheet_form_url %}&middot; <a href="{{ sheet_form_url }}" target="_blank" rel="noopener">Buka Google Sheet form ini</a>{% endif %}
-    </p>
+    <div class="fe-tautan">
+      <span>Link pendaftaran: <a href="{{ url_for('form_dinamis', kode=kode, _external=True) }}" target="_blank" rel="noopener">{{ url_for('form_dinamis', kode=kode, _external=True) }}</a></span>
+      <a href="{{ url_for('admin_form_tanggapan', kode=kode) }}">Lihat tanggapan</a>
+      {% if sheet_form_url %}<a href="{{ sheet_form_url }}" target="_blank" rel="noopener">Buka Google Sheet form ini</a>{% endif %}
+    </div>
     {% endif %}
   </div>
 </div>
@@ -96,16 +118,16 @@
           {% for r in baris %}
           <tr>
             <td class="no">{{ loop.index }}</td>
-            <td><input type="text" name="label_{{ loop.index }}" maxlength="80" value="{{ r.label }}" placeholder="Nama pertanyaan" style="min-width:200px;"></td>
-            <td>
+            <td data-label="Pertanyaan"><input type="text" name="label_{{ loop.index }}" maxlength="80" value="{{ r.label }}" placeholder="Nama pertanyaan"></td>
+            <td data-label="Tipe">
               <select name="tipe_{{ loop.index }}">
                 {% for k, v in TIPE_PERTANYAAN.items() %}
                   <option value="{{ k }}" {% if r.tipe == k %}selected{% endif %}>{{ v }}</option>
                 {% endfor %}
               </select>
             </td>
-            <td class="wajib"><input type="checkbox" name="wajib_{{ loop.index }}" value="1" {% if r.wajib %}checked{% endif %}></td>
-            <td><input type="text" name="opsi_{{ loop.index }}" maxlength="300" value="{{ r.opsi }}" placeholder="contoh: Las, Bubut" style="min-width:200px;"></td>
+            <td class="wajib" data-label="Wajib"><input type="checkbox" name="wajib_{{ loop.index }}" value="1" {% if r.wajib %}checked{% endif %}></td>
+            <td data-label="Pilihan"><input type="text" name="opsi_{{ loop.index }}" maxlength="300" value="{{ r.opsi }}" placeholder="contoh: Las, Bubut"></td>
           </tr>
           {% endfor %}
         </tbody>
