@@ -19,11 +19,13 @@ service account dibuat di GCP project "berbagidocument", kredensialnya di
 service_account.json, sheet ID + path kredensial dikonfigurasi di config.py,
 dan sheet-nya sudah di-share (akses Editor) ke email service account itu.
 """
+import json
 import os
+import re
 import socket
 from functools import wraps
 
-from flask import Flask, request, redirect, url_for, session, render_template
+from flask import Flask, abort, request, redirect, url_for, session, render_template
 
 import berkas_umum
 import config
@@ -37,6 +39,10 @@ from sheets_io import (
 )
 from sheets_io import (
     buat_sheet_baru, daftar_sheet, GagalSheet, id_aktif, pindah_aktif, periksa_jembatan,
+)
+from sheets_io import (
+    ambil_form, baca_tanggapan, daftar_form, pastikan_tab_tanggapan, simpan_form,
+    tulis_tanggapan, ubah_aktif_form,
 )
 
 PERSYARATAN_TMT = {
@@ -479,6 +485,275 @@ def admin_sheet_tes():
         app.logger.exception("Gagal menghubungi jembatan Sheet")
         return _halaman_sheet("Jembatan Sheet tidak bisa dihubungi sekarang.", "error")
     return _halaman_sheet("Jembatan Sheet merespons dengan benar.", "ok")
+
+
+# --- Form buatan admin: satu daftar pertanyaan dengan tipe Teks, Pilihan, atau File. Dibuat dari halaman admin. ---
+TIPE_PERTANYAAN = {"teks": "Teks (diketik pendaftar)", "pilihan": "Pilihan (pilih satu)",
+                   "file": "File (PDF/JPG/PNG)"}
+EKSTENSI_FILE = {"pdf", "jpg", "jpeg", "png"}
+ACCEPT_FILE = ".pdf,.jpg,.jpeg,.png"
+MAKS_PERTANYAAN = 20
+MAKS_TEKS = 300
+LABEL_CADANGAN = {"no", "waktu daftar"}
+
+
+def _slug_kode(nama):
+    return re.sub(r"[^a-z0-9]+", "-", nama.lower()).strip("-")[:40].strip("-") or "form"
+
+
+def _kode_unik(nama):
+    dasar = _slug_kode(nama)
+    terpakai = {str(b.get("Kode", "")).strip() for b in daftar_form()}
+    kode, n = dasar, 2
+    while kode in terpakai:
+        kode = f"{dasar}-{n}"
+        n += 1
+    return kode
+
+
+def _kolom_tanggapan(definisi):
+    """Kolom tab tanggapan: No, pertanyaan sesuai urutan, lalu Waktu Daftar."""
+    return ["No"] + [p["label"] for p in definisi.get("pertanyaan", [])] + ["Waktu Daftar"]
+
+
+def _definisi_dari_form(f):
+    """Baca formulir builder admin. Return (nama, definisi, daftar galat)."""
+    nama = " ".join(f.get("nama", "").split())
+    galat = []
+    if not 3 <= len(nama) <= 100:
+        galat.append("Nama form harus 3 sampai 100 karakter.")
+    pertanyaan = []
+    for i in range(1, MAKS_PERTANYAAN + 1):
+        label = " ".join(f.get(f"label_{i}", "").split())
+        if not label:
+            continue
+        tipe = f.get(f"tipe_{i}", "teks")
+        if tipe not in TIPE_PERTANYAAN:
+            galat.append(f'Tipe untuk "{label}" tidak dikenal.')
+            continue
+        opsi = []
+        if tipe == "pilihan":
+            opsi = [o.strip() for o in f.get(f"opsi_{i}", "").split(",") if o.strip()]
+            if len(opsi) < 2:
+                galat.append(f'"{label}" perlu minimal dua pilihan, dipisah koma.')
+        pertanyaan.append({"kunci": f"p{len(pertanyaan) + 1}", "label": label, "tipe": tipe,
+                           "wajib": f.get(f"wajib_{i}") == "1", "opsi": opsi})
+    labels = [p["label"] for p in pertanyaan]
+    if not pertanyaan:
+        galat.append("Tambahkan minimal satu pertanyaan.")
+    if len({s.lower() for s in labels}) != len(labels):
+        galat.append("Nama pertanyaan tidak boleh sama.")
+    for s in labels:
+        if s.lower() in LABEL_CADANGAN or len(s) > 80:
+            galat.append(f'Nama "{s}" tidak boleh dipakai atau terlalu panjang (maks 80 karakter).')
+    definisi = {"pengantar": f.get("pengantar", "").strip()[:1000], "pertanyaan": pertanyaan}
+    return nama, definisi, galat
+
+
+def _baris_builder(f=None, definisi=None):
+    """Baris pertanyaan untuk formulir builder. Selalu MAKS_PERTANYAAN baris."""
+    baris = []
+    if f is not None:
+        for i in range(1, MAKS_PERTANYAAN + 1):
+            baris.append({"label": f.get(f"label_{i}", ""), "tipe": f.get(f"tipe_{i}", "teks"),
+                          "wajib": f.get(f"wajib_{i}") == "1", "opsi": f.get(f"opsi_{i}", "")})
+    else:
+        for p in (definisi or {}).get("pertanyaan", []):
+            baris.append({"label": p["label"], "tipe": p["tipe"], "wajib": p["wajib"],
+                          "opsi": ", ".join(p.get("opsi", []))})
+    while len(baris) < MAKS_PERTANYAAN:
+        baris.append({"label": "", "tipe": "teks", "wajib": False, "opsi": ""})
+    return baris
+
+
+def _builder_form(kode=None):
+    """Halaman buat dan ubah form (GET tampilkan, POST simpan)."""
+    rec = None
+    if kode:
+        try:
+            rec = ambil_form(kode)
+        except Exception:
+            app.logger.exception("Gagal membaca form %s", kode)
+            return "Form belum bisa dibaca karena gangguan sementara.", 500
+        if rec is None:
+            abort(404)
+    galat, pesan = [], ""
+    if request.method == "POST":
+        nama, definisi, galat = _definisi_dari_form(request.form)
+        aktif = request.form.get("aktif") == "1"
+        baris = _baris_builder(f=request.form)
+        if not galat:
+            try:
+                definisi_json = json.dumps(definisi, ensure_ascii=False)
+                status = "ya" if aktif else "tidak"
+                if kode is None:
+                    kode = _kode_unik(nama)
+                    simpan_form(kode, nama, status, definisi_json, baru=True)
+                else:
+                    simpan_form(kode, nama, status, definisi_json, baru=False)
+                pesan = "Form disimpan."
+                try:
+                    pastikan_tab_tanggapan(kode, _kolom_tanggapan(definisi))
+                except Exception:
+                    app.logger.exception("Tab tanggapan form %s belum siap", kode)
+                    pesan += " Tab tanggapan di sheet aktif belum disiapkan; akan dibuat saat pendaftar pertama masuk."
+            except (KonfigurasiBelumLengkap, GagalSheet) as e:
+                galat = [str(e)]
+            except Exception:
+                app.logger.exception("Gagal menyimpan form")
+                galat = ["Form belum bisa disimpan karena gangguan sementara. Coba lagi."]
+    else:
+        if rec is not None:
+            nama = rec.get("Nama", "")
+            aktif = str(rec.get("Aktif", "")).strip().lower() == "ya"
+            definisi = json.loads(rec.get("Definisi") or "{}")
+        else:
+            nama, aktif, definisi = "", True, {"pengantar": "", "pertanyaan": []}
+        baris = _baris_builder(definisi=definisi)
+    return render_template("admin_form_edit.html", kode=kode, nama=nama, aktif=aktif,
+                           pengantar=definisi.get("pengantar", ""), baris=baris, galat=galat, pesan=pesan,
+                           TIPE_PERTANYAAN=TIPE_PERTANYAAN, MAKS_PERTANYAAN=MAKS_PERTANYAAN)
+
+
+def _periksa_pertanyaan(pertanyaan, nilai):
+    """Periksa jawaban teks dan pilihan. Berkas (tipe File) diperiksa di _periksa_file."""
+    galat = []
+    for p in pertanyaan:
+        if p["tipe"] == "file":
+            continue
+        v = nilai.get(p["kunci"], "")
+        if not v:
+            if p["wajib"]:
+                galat.append(f'{p["label"]} wajib diisi.')
+            continue
+        if p["tipe"] == "pilihan" and v not in p.get("opsi", []):
+            galat.append(f'Pilihan untuk {p["label"]} tidak valid.')
+        elif p["tipe"] == "teks" and len(v) > MAKS_TEKS:
+            galat.append(f'{p["label"]} terlalu panjang (maks {MAKS_TEKS} karakter).')
+    return galat
+
+
+def _periksa_file(pertanyaan):
+    galat = []
+    for p in pertanyaan:
+        if p["tipe"] != "file":
+            continue
+        fs = request.files.get(p["kunci"])
+        if not (fs and fs.filename):
+            if p["wajib"]:
+                galat.append(f'{p["label"]} wajib dilampirkan.')
+            continue
+        masalah = _validasi_berkas(fs, p["label"], EKSTENSI_FILE)
+        if masalah:
+            galat.append(masalah)
+    return galat
+
+
+@app.route("/form/<kode>", methods=["GET", "POST"])
+def form_dinamis(kode):
+    try:
+        rec = ambil_form(kode)
+    except Exception:
+        app.logger.exception("Gagal membaca form %s", kode)
+        return render_template("form_dinamis.html", status="galat", nama=""), 503
+    if rec is None:
+        return render_template("form_dinamis.html", status="tidak_ada", nama=""), 404
+    nama = rec.get("Nama", "")
+    if str(rec.get("Aktif", "")).strip().lower() != "ya":
+        return render_template("form_dinamis.html", status="tutup", nama=nama)
+    definisi = json.loads(rec.get("Definisi") or "{}")
+    pertanyaan = definisi.get("pertanyaan", [])
+    pesan, jenis_pesan, berhasil, nilai = "", "error", False, {}
+    if request.method == "POST":
+        nilai = {p["kunci"]: request.form.get(p["kunci"], "").strip() for p in pertanyaan if p["tipe"] != "file"}
+        galat = _periksa_pertanyaan(pertanyaan, nilai) + _periksa_file(pertanyaan)
+        ada_file = any(p["tipe"] == "file" for p in pertanyaan)
+        if galat:
+            pesan = " ".join(galat)
+        elif ada_file and not drive_io.siap():
+            app.logger.error("DRIVE_SCRIPT_URL / DRIVE_RAHASIA belum diisi - file form %s ditolak", kode)
+            pesan = "Penyimpanan berkas belum aktif. Silakan hubungi pengelola."
+        else:
+            try:
+                nama_peserta = next((v for v in nilai.values() if v), nama)[:60]
+                data = {}
+                for p in pertanyaan:
+                    if p["tipe"] == "file":
+                        fs = request.files.get(p["kunci"])
+                        if fs and fs.filename:
+                            data[p["label"]] = drive_io.upload_berkas(fs, nama_peserta, f'{nama} - {p["label"]}')
+                        else:
+                            data[p["label"]] = ""
+                    else:
+                        data[p["label"]] = nilai.get(p["kunci"], "")
+                tulis_tanggapan(kode, _kolom_tanggapan(definisi), data)
+                berhasil, nilai = True, {}
+                pesan, jenis_pesan = f'Terima kasih, pendaftaran untuk "{nama}" sudah kami terima.', "ok"
+            except (KonfigurasiBelumLengkap, berkas_umum.KonfigurasiBelumLengkap):
+                app.logger.exception("Konfigurasi form %s belum lengkap", kode)
+                pesan = "Belum bisa menyimpan data karena pengaturan sistem belum lengkap. Silakan hubungi pengelola."
+            except (berkas_umum.BerkasTidakValid, berkas_umum.GagalUpload) as e:
+                pesan = str(e)
+            except Exception:
+                app.logger.exception("Gagal menyimpan form %s", kode)
+                pesan = "Gagal menyimpan data karena gangguan sementara. Silakan coba lagi (berkas perlu dipilih ulang)."
+    return render_template("form_dinamis.html", status="buka", nama=nama,
+                           pengantar=definisi.get("pengantar", ""), pertanyaan=pertanyaan,
+                           nilai=nilai, pesan=pesan, jenis=jenis_pesan, berhasil=berhasil,
+                           ACCEPT_FILE=ACCEPT_FILE)
+
+
+@app.route("/admin/form")
+@perlu_login
+def admin_form():
+    try:
+        daftar = daftar_form()
+    except KonfigurasiBelumLengkap as e:
+        return f"Setup Google Sheets belum selesai: {e}", 500
+    except Exception:
+        app.logger.exception("Gagal membaca daftar form")
+        return "Daftar form belum bisa dibaca karena gangguan sementara.", 500
+    return render_template("admin_form.html", daftar=daftar)
+
+
+@app.route("/admin/form/baru", methods=["GET", "POST"])
+@perlu_login
+def admin_form_baru():
+    return _builder_form(None)
+
+
+@app.route("/admin/form/<kode>/ubah", methods=["GET", "POST"])
+@perlu_login
+def admin_form_ubah(kode):
+    return _builder_form(kode)
+
+
+@app.route("/admin/form/<kode>/aktif", methods=["POST"])
+@perlu_login
+def admin_form_aktif(kode):
+    try:
+        rec = ambil_form(kode)
+        if rec is None:
+            abort(404)
+        sekarang = str(rec.get("Aktif", "")).strip().lower() == "ya"
+        ubah_aktif_form(kode, "tidak" if sekarang else "ya")
+    except (KonfigurasiBelumLengkap, GagalSheet) as e:
+        return f"Status form belum bisa diubah: {e}", 500
+    return redirect(url_for("admin_form"))
+
+
+@app.route("/admin/form/<kode>/tanggapan")
+@perlu_login
+def admin_form_tanggapan(kode):
+    try:
+        rec = ambil_form(kode)
+        if rec is None:
+            abort(404)
+        kolom = _kolom_tanggapan(json.loads(rec.get("Definisi") or "{}"))
+        rows = baca_tanggapan(kode, kolom)
+    except KonfigurasiBelumLengkap as e:
+        return f"Setup Google Sheets belum selesai: {e}", 500
+    return render_template("admin.html", rows=rows, kolom=kolom, sheet_url=sheet_url())
 
 
 def _ip_lokal():

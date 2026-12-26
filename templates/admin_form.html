@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Kelola Form - Pendaftaran Sertifikat{% endblock %}
+{% block main_class %}wrap-lebar{% endblock %}
+{% block nav %}
+  <a href="{{ url_for('admin') }}">Data Pendaftaran</a>
+  <a href="{{ url_for('admin_wi_basic') }}">Data WI Basic</a>
+  <a href="{{ url_for('admin_anggota') }}">Data Anggota</a>
+  <a href="{{ url_for('admin_resertifikasi') }}">Data Resertifikasi</a>
+  <a href="{{ url_for('admin_kepuasan') }}">Data Kepuasan</a>
+  <a href="{{ url_for('admin_sheet') }}">Kelola Google Sheet</a>
+  <a href="{{ url_for('admin_form') }}">Kelola Form</a>
+  <a href="{{ url_for('logout') }}">Logout</a>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+    <h2 style="margin:0;font-size:1rem;">Form buatan admin</h2>
+    <a class="btn" style="margin-top:0;text-decoration:none;display:inline-block;" href="{{ url_for('admin_form_baru') }}">+ Buat form baru</a>
+  </div>
+  <p class="hint" style="margin:10px 0 0;">Form yang ditutup tidak bisa diisi pendaftar, tetapi tanggapan yang sudah masuk tetap tersimpan.</p>
+</div>
+
+{% if daftar %}
+<div class="table-scroll">
+  <table class="admin">
+    <thead>
+      <tr><th>Nama form</th><th>Status</th><th>Dibuat</th><th>Link pendaftaran</th><th>Aksi</th></tr>
+    </thead>
+    <tbody>
+      {% for f in daftar %}
+      <tr>
+        <td>{{ f["Nama"] }}</td>
+        <td>{{ "Aktif" if f["Aktif"]|lower == "ya" else "Ditutup" }}</td>
+        <td>{{ f["Dibuat"] }}</td>
+        <td><a href="{{ url_for('form_dinamis', kode=f['Kode']) }}" target="_blank" rel="noopener">{{ url_for('form_dinamis', kode=f['Kode'], _external=True) }}</a></td>
+        <td style="white-space:normal;">
+          <a href="{{ url_for('admin_form_tanggapan', kode=f['Kode']) }}">Tanggapan</a> &middot;
+          <a href="{{ url_for('admin_form_ubah', kode=f['Kode']) }}">Ubah</a> &middot;
+          <form method="post" action="{{ url_for('admin_form_aktif', kode=f['Kode']) }}" style="display:inline;margin:0;">
+            <button class="btn" type="submit" style="margin-top:0;padding:4px 8px;font-size:.78rem;">{{ "Tutup pendaftaran" if f["Aktif"]|lower == "ya" else "Buka pendaftaran" }}</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="hint">Belum ada form buatan admin. Klik "+ Buat form baru".</p>
+{% endif %}
+{% endblock %}

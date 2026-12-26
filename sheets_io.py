@@ -387,6 +387,120 @@ def pindah_aktif(sid):
     _set_cache(sid)
 
 
+# --- Form buatan admin (dinamis). Definisi form ada di tab "Daftar Form" pada sheet utama.
+# Tanggapan tiap form masuk ke tab "F-<kode>" pada sheet yang sedang aktif. ---
+NAMA_TAB_FORM = "Daftar Form"
+KOLOM_FORM = ["Kode", "Nama", "Aktif", "Dibuat", "Definisi"]
+_FORM_KODE = KOLOM_FORM.index("Kode")
+_FORM_NAMA = KOLOM_FORM.index("Nama")
+_FORM_AKTIF = KOLOM_FORM.index("Aktif")
+_FORM_DEFINISI = KOLOM_FORM.index("Definisi")
+
+
+def nama_tab_tanggapan(kode):
+    return f"F-{kode}"
+
+
+def _tab_form(sh, buat=False):
+    try:
+        return sh.worksheet(NAMA_TAB_FORM)
+    except gspread.exceptions.WorksheetNotFound:
+        if not buat:
+            return None
+        ws = sh.add_worksheet(title=NAMA_TAB_FORM, rows=200, cols=len(KOLOM_FORM))
+        ws.append_row(KOLOM_FORM, value_input_option="RAW")
+        return ws
+
+
+def _baca_form_mentah():
+    ws = _tab_form(_buka(config.GOOGLE_SHEET_ID))
+    if ws is None:
+        return []
+    return ws.get_all_records(numericise_ignore=["all"])
+
+
+def daftar_form():
+    """Semua form buatan admin, urut seperti di tab Daftar Form."""
+    return _dengan_retry(_baca_form_mentah)
+
+
+def ambil_form(kode):
+    for baris in daftar_form():
+        if str(baris.get("Kode", "")).strip() == kode:
+            return baris
+    return None
+
+
+def _cari_baris_form(ws, kode):
+    for nomor, baris in enumerate(ws.get_all_values()[1:], start=2):
+        if _sel(baris, _FORM_KODE) == kode:
+            return nomor
+    return None
+
+
+def simpan_form(kode, nama, aktif, definisi_json, baru):
+    """Tambah form baru (baru=True) atau ubah form yang sudah ada. aktif: "ya" atau "tidak"."""
+    with _lock:
+        ws = _tab_form(_buka(config.GOOGLE_SHEET_ID), buat=True)
+        nomor = _cari_baris_form(ws, kode)
+        if baru:
+            if nomor is not None:
+                raise GagalSheet("Kode form itu sudah dipakai. Ganti nama form.")
+            ws.append_row([kode, nama, aktif, datetime.now().strftime("%Y-%m-%d %H:%M"), definisi_json],
+                          value_input_option="RAW")
+            return
+        if nomor is None:
+            raise GagalSheet("Form itu tidak ditemukan.")
+        ws.update_cell(nomor, _FORM_NAMA + 1, nama)
+        ws.update_cell(nomor, _FORM_AKTIF + 1, aktif)
+        ws.update_cell(nomor, _FORM_DEFINISI + 1, definisi_json)
+
+
+def ubah_aktif_form(kode, aktif):
+    with _lock:
+        ws = _tab_form(_buka(config.GOOGLE_SHEET_ID), buat=True)
+        nomor = _cari_baris_form(ws, kode)
+        if nomor is None:
+            raise GagalSheet("Form itu tidak ditemukan.")
+        ws.update_cell(nomor, _FORM_AKTIF + 1, aktif)
+
+
+def pastikan_tab_tanggapan(kode, kolom):
+    """Tab tanggapan form ada di sheet aktif, dan header-nya memuat semua kolom form."""
+    with _lock:
+        ws = _worksheet(nama_tab_tanggapan(kode), kolom)
+        header = ws.row_values(1)
+        for k in kolom:
+            if k not in header:
+                header.append(k)
+                ws.update_cell(1, len(header), k)
+
+
+def tulis_tanggapan(kode, kolom, data):
+    """Tambah satu tanggapan. data: dict label -> nilai (lampiran berisi link Drive)."""
+    def _tulis():
+        with _lock:
+            ws = _worksheet(nama_tab_tanggapan(kode), kolom)
+            header = ws.row_values(1)
+            for k in kolom:
+                if k not in header:
+                    header.append(k)
+                    ws.update_cell(1, len(header), k)
+            jumlah = len(ws.get_all_values()) - 1
+            nilai = {"No": jumlah + 1, "Waktu Daftar": datetime.now().strftime("%Y-%m-%d %H:%M")}
+            nilai.update(data)
+            ws.append_row([str(nilai.get(k, "")) for k in header], value_input_option="RAW")
+    return _dengan_retry(_tulis)
+
+
+def baca_tanggapan(kode, kolom):
+    def _baca():
+        with _lock:
+            ws = _worksheet(nama_tab_tanggapan(kode), kolom)
+            return ws.get_all_records(numericise_ignore=["all"])
+    return _dengan_retry(_baca)
+
+
 def _baca_semua_generik(nama_tab, kolom):
     with _lock:
         ws = _worksheet(nama_tab, kolom)
