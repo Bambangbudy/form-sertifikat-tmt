@@ -476,8 +476,36 @@ def pastikan_tab_tanggapan(kode, kolom):
                 ws.update_cell(1, len(header), k)
 
 
-def tulis_tanggapan(kode, kolom, data):
-    """Tambah satu tanggapan. data: dict label -> nilai (lampiran berisi link Drive)."""
+def _huruf_kolom(n):
+    """Nomor kolom ke huruf: 1 -> A, 26 -> Z, 27 -> AA."""
+    huruf = ""
+    while n:
+        n, sisa = divmod(n - 1, 26)
+        huruf = chr(65 + sisa) + huruf
+    return huruf
+
+
+def _norm_nilai(nilai):
+    return " ".join(str(nilai).split()).lower()
+
+
+def _nomor_tanggapan_sama(semua, idx, nilai):
+    """Nomor baris sheet (mulai 1) tanggapan TERBARU yang nilai kolom idx-nya sama. None kalau tidak ada."""
+    cari = _norm_nilai(nilai)
+    if not cari:
+        return None
+    for i in range(len(semua) - 1, 0, -1):
+        baris = semua[i]
+        if idx < len(baris) and _norm_nilai(baris[idx]) == cari:
+            return i + 1
+    return None
+
+
+def tulis_tanggapan(kode, kolom, data, timpa_pada=None):
+    """Simpan satu tanggapan. data: dict label -> nilai (lampiran berisi link Drive).
+    timpa_pada: label kolom pengenal. Kalau nilainya sama dengan tanggapan yang sudah ada,
+    baris itu diperbarui: No tetap, isian yang kosong tetap memakai nilai lama.
+    Return "baru" atau "diperbarui"."""
     def _tulis():
         with _lock:
             ws = _worksheet(nama_tab_tanggapan(kode), kolom)
@@ -486,10 +514,27 @@ def tulis_tanggapan(kode, kolom, data):
                 if k not in header:
                     header.append(k)
                     ws.update_cell(1, len(header), k)
+            waktu = datetime.now().strftime("%Y-%m-%d %H:%M")
+            if timpa_pada and timpa_pada in header:
+                semua = ws.get_all_values()
+                nomor = _nomor_tanggapan_sama(semua, header.index(timpa_pada), data.get(timpa_pada, ""))
+                if nomor is not None:
+                    lama = semua[nomor - 1] + [""] * len(header)
+                    baru = []
+                    for j, k in enumerate(header):
+                        if k == "Waktu Daftar":
+                            baru.append(waktu)
+                        elif k != "No" and str(data.get(k, "")).strip():
+                            baru.append(str(data[k]))
+                        else:
+                            baru.append(lama[j])
+                    ws.update(values=[baru], range_name=f"A{nomor}:{_huruf_kolom(len(header))}{nomor}")
+                    return "diperbarui"
             jumlah = len(ws.get_all_values()) - 1
-            nilai = {"No": jumlah + 1, "Waktu Daftar": datetime.now().strftime("%Y-%m-%d %H:%M")}
+            nilai = {"No": jumlah + 1, "Waktu Daftar": waktu}
             nilai.update(data)
             ws.append_row([str(nilai.get(k, "")) for k in header], value_input_option="RAW")
+            return "baru"
     return _dengan_retry(_tulis)
 
 

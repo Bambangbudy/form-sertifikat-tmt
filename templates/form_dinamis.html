@@ -28,7 +28,8 @@
     <div class="card">
       <h2 style="margin:0 0 6px;font-size:1.1rem;">{{ nama }}</h2>
       {% if pengantar %}<p class="hint" style="margin:0 0 10px;">{{ pengantar }}</p>{% endif %}
-      <form method="post" enctype="multipart/form-data">
+      <form method="post" enctype="multipart/form-data" id="form-daftar">
+        <input type="hidden" name="token" value="{{ token }}">
         {% for p in pertanyaan %}
           <label for="{{ p.kunci }}">{{ p.label }}{% if p.wajib %} *{% endif %}</label>
           {% if p.tipe == "pilihan" %}
@@ -50,6 +51,23 @@
 
         <button class="btn" type="submit">Kirim Pendaftaran</button>
       </form>
+      <script>
+        (function () {
+          var f = document.getElementById("form-daftar");
+          if (!f) { return; }
+          var tombol = f.querySelector('button[type="submit"]');
+          function aktifkanLagi() {
+            f.dataset.terkirim = "";
+            if (tombol) { tombol.disabled = false; tombol.textContent = "Kirim Pendaftaran"; }
+          }
+          f.addEventListener("submit", function (e) {
+            if (f.dataset.terkirim === "1") { e.preventDefault(); return; }
+            f.dataset.terkirim = "1";
+            if (tombol) { tombol.disabled = true; tombol.textContent = "Mengirim..."; }
+          });
+          window.addEventListener("pageshow", function (e) { if (e.persisted) { aktifkanLagi(); } });
+        })();
+      </script>
     </div>
   {% endif %}
 {% endif %}

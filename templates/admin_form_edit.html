@@ -33,6 +33,13 @@
       Formulir ini aktif (pendaftar bisa mengisi)
     </label>
 
+    <label style="display:flex;align-items:flex-start;gap:8px;font-weight:400;">
+      <input type="checkbox" name="timpa" value="1" style="width:auto;margin-top:4px;" {% if timpa %}checked{% endif %}>
+      <span>Kalau pendaftar yang sama mengisi lagi, data lamanya ditimpa dan diperbarui (tidak dibuat baris baru).
+        <span class="hint" style="display:block;">Pengenal pendaftar: isian <b>Teks</b> paling atas. Sekarang: <b>{{ pengenal or "belum ada isian Teks" }}</b>.</span>
+      </span>
+    </label>
+
     <fieldset>
       <legend>Pertanyaan (maksimal {{ MAKS_PERTANYAAN }}, urut dari atas)</legend>
       <p class="hint" style="margin:0 0 8px;">

@@ -23,6 +23,8 @@ import json
 import os
 import re
 import socket
+import threading
+import time
 from functools import wraps
 
 from flask import Flask, abort, request, redirect, url_for, session, render_template
@@ -546,7 +548,8 @@ def _definisi_dari_form(f):
     for s in labels:
         if s.lower() in LABEL_CADANGAN or len(s) > 80:
             galat.append(f'Nama "{s}" tidak boleh dipakai atau terlalu panjang (maks 80 karakter).')
-    definisi = {"pengantar": f.get("pengantar", "").strip()[:1000], "pertanyaan": pertanyaan}
+    definisi = {"pengantar": f.get("pengantar", "").strip()[:1000], "pertanyaan": pertanyaan,
+                "timpa": f.get("timpa") == "1"}
     return nama, definisi, galat
 
 
@@ -610,9 +613,12 @@ def _builder_form(kode=None):
         else:
             nama, aktif, definisi = "", True, {"pengantar": "", "pertanyaan": []}
         baris = _baris_builder(definisi=definisi)
+    timpa = definisi.get("timpa", True)
+    pengenal = next((r["label"].strip() for r in baris if r["tipe"] == "teks" and r["label"].strip()), "")
     return render_template("admin_form_edit.html", kode=kode, nama=nama, aktif=aktif,
                            pengantar=definisi.get("pengantar", ""), baris=baris, galat=galat, pesan=pesan,
-                           TIPE_PERTANYAAN=TIPE_PERTANYAAN, MAKS_PERTANYAAN=MAKS_PERTANYAAN)
+                           TIPE_PERTANYAAN=TIPE_PERTANYAAN, MAKS_PERTANYAAN=MAKS_PERTANYAAN,
+                           timpa=timpa, pengenal=pengenal)
 
 
 def _periksa_pertanyaan(pertanyaan, nilai):
@@ -649,6 +655,42 @@ def _periksa_file(pertanyaan):
     return galat
 
 
+def _pengenal_timpa(definisi):
+    """Label isian Teks paling atas: pengenal pendaftar yang sama. None berarti tidak ada yang ditimpa."""
+    if not definisi.get("timpa", True):
+        return None
+    for p in definisi.get("pertanyaan", []):
+        if p["tipe"] == "teks":
+            return p["label"]
+    return None
+
+
+# Token pengiriman sekali pakai: mencegah tanggapan dobel saat tombol diklik dua kali atau halaman dikirim ulang.
+# Disimpan di memori karena server berjalan satu proses (Procfile: --workers 1).
+_token_pakai = {}
+_kunci_token = threading.Lock()
+_BATAS_TOKEN_DETIK = 6 * 60 * 60
+
+
+def _pakai_token(token):
+    """True kalau token boleh diproses (lalu dicatat). False kalau token sudah dipakai atau sedang diproses."""
+    sekarang = time.time()
+    with _kunci_token:
+        for t, waktu in list(_token_pakai.items()):
+            if sekarang - waktu > _BATAS_TOKEN_DETIK:
+                del _token_pakai[t]
+        if token in _token_pakai:
+            return False
+        _token_pakai[token] = sekarang
+        return True
+
+
+def _lepas_token(token):
+    """Dipanggil kalau pengiriman gagal, supaya pendaftar bisa mencoba lagi dengan token yang sama."""
+    with _kunci_token:
+        _token_pakai.pop(token, None)
+
+
 @app.route("/form/<kode>", methods=["GET", "POST"])
 def form_dinamis(kode):
     try:
@@ -664,7 +706,11 @@ def form_dinamis(kode):
     definisi = json.loads(rec.get("Definisi") or "{}")
     pertanyaan = definisi.get("pertanyaan", [])
     pesan, jenis_pesan, berhasil, nilai = "", "error", False, {}
+    token = os.urandom(16).hex()
     if request.method == "POST":
+        token_kiriman = request.form.get("token", "")
+        if re.fullmatch(r"[0-9a-f]{32}", token_kiriman):
+            token = token_kiriman
         nilai = {p["kunci"]: request.form.get(p["kunci"], "").strip() for p in pertanyaan if p["tipe"] != "file"}
         galat = _periksa_pertanyaan(pertanyaan, nilai) + _periksa_file(pertanyaan)
         ada_file = any(p["tipe"] == "file" for p in pertanyaan)
@@ -673,6 +719,9 @@ def form_dinamis(kode):
         elif ada_file and not drive_io.siap():
             app.logger.error("DRIVE_SCRIPT_URL / DRIVE_RAHASIA belum diisi - file form %s ditolak", kode)
             pesan = "Penyimpanan berkas belum aktif. Silakan hubungi pengelola."
+        elif not _pakai_token(token):
+            berhasil, nilai = True, {}
+            pesan, jenis_pesan = "Pendaftaran ini sudah kami terima. Tidak perlu dikirim ulang.", "ok"
         else:
             try:
                 nama_peserta = next((v for v in nilai.values() if v), nama)[:60]
@@ -686,21 +735,30 @@ def form_dinamis(kode):
                             data[p["label"]] = ""
                     else:
                         data[p["label"]] = nilai.get(p["kunci"], "")
-                tulis_tanggapan(kode, _kolom_tanggapan(definisi), data)
+                hasil = tulis_tanggapan(kode, _kolom_tanggapan(definisi), data,
+                                        timpa_pada=_pengenal_timpa(definisi))
                 berhasil, nilai = True, {}
-                pesan, jenis_pesan = f'Terima kasih, pendaftaran untuk "{nama}" sudah kami terima.', "ok"
+                jenis_pesan = "ok"
+                if hasil == "diperbarui":
+                    pesan = (f'Terima kasih, data Anda untuk "{nama}" sudah kami perbarui, '
+                             "menggantikan pengisian sebelumnya.")
+                else:
+                    pesan = f'Terima kasih, pendaftaran untuk "{nama}" sudah kami terima.'
             except (KonfigurasiBelumLengkap, berkas_umum.KonfigurasiBelumLengkap):
+                _lepas_token(token)
                 app.logger.exception("Konfigurasi form %s belum lengkap", kode)
                 pesan = "Belum bisa menyimpan data karena pengaturan sistem belum lengkap. Silakan hubungi pengelola."
             except (berkas_umum.BerkasTidakValid, berkas_umum.GagalUpload) as e:
+                _lepas_token(token)
                 pesan = str(e)
             except Exception:
+                _lepas_token(token)
                 app.logger.exception("Gagal menyimpan form %s", kode)
                 pesan = "Gagal menyimpan data karena gangguan sementara. Silakan coba lagi (berkas perlu dipilih ulang)."
     return render_template("form_dinamis.html", status="buka", nama=nama,
                            pengantar=definisi.get("pengantar", ""), pertanyaan=pertanyaan,
                            nilai=nilai, pesan=pesan, jenis=jenis_pesan, berhasil=berhasil,
-                           ACCEPT_FILE=ACCEPT_FILE)
+                           ACCEPT_FILE=ACCEPT_FILE, token=token)
 
 
 @app.route("/admin/form")
