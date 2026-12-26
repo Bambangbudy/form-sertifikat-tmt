@@ -45,7 +45,7 @@ from sheets_io import (
 )
 from sheets_io import (
     ambil_form, baca_tanggapan, daftar_form, pastikan_tab_tanggapan, simpan_form,
-    tulis_tanggapan, ubah_aktif_form, buat_sheet_form, url_sheet,
+    tulis_tanggapan, ubah_aktif_form, buat_sheet_form, url_sheet, hapus_form,
 )
 
 PERSYARATAN_TMT = {
@@ -832,7 +832,12 @@ def admin_form():
     except Exception:
         app.logger.exception("Gagal membaca daftar form")
         return "Daftar form belum bisa dibaca karena gangguan sementara.", 500
-    return render_template("admin_form.html", daftar=daftar)
+    pesan, jenis = "", "ok"
+    if request.args.get("hapus"):
+        pesan = "Form sudah dihapus dari daftar. Tanggapan dan Google Sheet-nya tetap ada di Drive."
+    if request.args.get("galat"):
+        pesan, jenis = "Form belum bisa dihapus. Coba lagi.", "error"
+    return render_template("admin_form.html", daftar=daftar, pesan=pesan, jenis=jenis)
 
 
 @app.route("/admin/form/baru", methods=["GET", "POST"])
@@ -859,6 +864,19 @@ def admin_form_aktif(kode):
     except (KonfigurasiBelumLengkap, GagalSheet) as e:
         return f"Status form belum bisa diubah: {e}", 500
     return redirect(url_for("admin_form"))
+
+
+@app.route("/admin/form/<kode>/hapus", methods=["POST"])
+@perlu_login
+def admin_form_hapus(kode):
+    try:
+        hapus_form(kode)
+    except (KonfigurasiBelumLengkap, GagalSheet):
+        return redirect(url_for("admin_form", galat=1))
+    except Exception:
+        app.logger.exception("Gagal menghapus form %s", kode)
+        return redirect(url_for("admin_form", galat=1))
+    return redirect(url_for("admin_form", hapus=1))
 
 
 @app.route("/admin/form/<kode>/tanggapan")

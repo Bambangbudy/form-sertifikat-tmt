@@ -539,6 +539,16 @@ def simpan_form(kode, nama, aktif, definisi_json, baru, sheet_id=""):
         ws.update_cell(nomor, _FORM_DEFINISI + 1, definisi_json)
 
 
+def hapus_form(kode):
+    """Hapus form dari Daftar Form. Tanggapan dan Google Sheet-nya tidak ikut terhapus (tetap ada di Drive)."""
+    with _lock:
+        ws = _tab_form(_buka(config.GOOGLE_SHEET_ID))
+        nomor = _cari_baris_form(ws, kode) if ws is not None else None
+        if nomor is None:
+            raise GagalSheet("Form itu tidak ditemukan.")
+        ws.delete_rows(nomor)
+
+
 def ubah_aktif_form(kode, aktif):
     with _lock:
         ws = _tab_form(_buka(config.GOOGLE_SHEET_ID), buat=True)
