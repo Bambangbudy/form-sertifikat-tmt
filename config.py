@@ -7,8 +7,10 @@ import os
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "ganti-password-ini")
 
 # --- Google Sheets ---
-# ID Google Sheet tujuan (bagian di URL antara "/d/" dan "/edit"), contoh:
+# ID Google Sheet UTAMA (bagian di URL antara "/d/" dan "/edit"), contoh:
 # https://docs.google.com/spreadsheets/d/INI_ID_NYA/edit -> isi "INI_ID_NYA"
+# Sheet utama ini juga menyimpan tab "Daftar Sheet". Jangan dihapus. Sheet yang dipakai
+# form bisa diganti dari halaman admin "Kelola Google Sheet" (lihat sheets_io.py).
 GOOGLE_SHEET_ID = "1kfazgV0MBOAnNZ76VFkuGIC1ie3u21Ro0PlDNXvAULQ"
 
 # Nama file JSON kredensial service account. JANGAN commit/share file ini -
@@ -25,3 +27,10 @@ GOOGLE_CREDENTIALS_FILE = _render_path if os.path.exists(_render_path) else "ser
 DRIVE_SCRIPT_URL = os.environ.get("DRIVE_SCRIPT_URL", "")
 DRIVE_RAHASIA = os.environ.get("DRIVE_RAHASIA", "")
 MAX_UPLOAD_SIZE = 3 * 1024 * 1024   # per berkas, sama dengan batas di pengecil gambar browser
+
+# --- Pembuat Google Sheet baru (jembatan Apps Script terpisah, lihat apps-script-sheet.gs) ---
+# Service account tidak bisa membuat file, jadi Sheet baru dibuat lewat script ini (berjalan
+# sebagai akun pemilik Drive). Dua nilai ini RAHASIA/khusus lingkungan: isi lewat environment
+# variable di Render, jangan ditulis di file ini. Kosong = tombol buat Sheet baru dinonaktifkan.
+SHEET_SCRIPT_URL = os.environ.get("SHEET_SCRIPT_URL", "")
+SHEET_RAHASIA = os.environ.get("SHEET_RAHASIA", "")

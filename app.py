@@ -35,6 +35,9 @@ from sheets_io import (
     baca_semua_anggota, tambah_anggota, KOLOM_ANGGOTA,
     baca_semua_resertifikasi, tambah_resertifikasi, KOLOM_RESERTIFIKASI,
 )
+from sheets_io import (
+    buat_sheet_baru, daftar_sheet, GagalSheet, id_aktif, pindah_aktif, periksa_jembatan,
+)
 
 PERSYARATAN_TMT = {
     "WI Standard 180 JP": "Minimal D3, pengalaman sebagai welder minimal 2 tahun",
@@ -136,6 +139,9 @@ FORM_BERKAS = {
 app = Flask(__name__)
 app.secret_key = os.environ.get("TMT_SECRET_KEY", "ganti-kalau-mau-di-hosting-" + os.urandom(8).hex())
 app.config["MAX_CONTENT_LENGTH"] = 18 * 1024 * 1024  # total satu permintaan, termasuk 5 berkas @ maks 3 MB
+# Form admin (buat/aktifkan sheet) memakai POST tanpa token CSRF. Lax menahan cookie sesi
+# dari pengiriman form lintas situs, dan navigasi biasa dalam situs ini tetap berjalan.
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 
 @app.errorhandler(413)
@@ -407,6 +413,72 @@ def admin():
     except KonfigurasiBelumLengkap as e:
         return f"Setup Google Sheets belum selesai: {e}", 500
     return render_template("admin.html", rows=rows, kolom=KOLOM, sheet_url=sheet_url())
+
+
+def _halaman_sheet(pesan="", jenis="ok"):
+    """Halaman kelola Google Sheet. Kalau daftar tidak bisa dibaca, halaman tetap tampil dengan pesan."""
+    daftar, aktif = [], ""
+    try:
+        daftar = daftar_sheet()
+        aktif = id_aktif()
+    except KonfigurasiBelumLengkap as e:
+        pesan = f"{pesan} Daftar Google Sheet belum bisa dibaca: {e}".strip()
+        jenis = "error"
+    except Exception:
+        app.logger.exception("Gagal membaca daftar Google Sheet")
+        pesan = f"{pesan} Daftar Google Sheet belum bisa dibaca karena gangguan sementara.".strip()
+        jenis = "error"
+    return render_template("admin_sheet.html", daftar=daftar, aktif=aktif, pesan=pesan, jenis=jenis,
+                           jembatan_siap=bool(config.SHEET_SCRIPT_URL and config.SHEET_RAHASIA))
+
+
+@app.route("/admin/sheet")
+@perlu_login
+def admin_sheet():
+    return _halaman_sheet()
+
+
+@app.route("/admin/sheet/buat", methods=["POST"])
+@perlu_login
+def admin_sheet_buat():
+    nama = " ".join(request.form.get("nama_sheet", "").split())
+    if not 3 <= len(nama) <= 100:
+        return _halaman_sheet("Nama Google Sheet harus 3 sampai 100 karakter.", "error")
+    try:
+        hasil = buat_sheet_baru(nama)
+    except (KonfigurasiBelumLengkap, GagalSheet) as e:
+        return _halaman_sheet(f"Google Sheet belum berhasil dibuat. {e}", "error")
+    except Exception:
+        app.logger.exception("Gagal membuat Google Sheet baru")
+        return _halaman_sheet("Google Sheet belum berhasil dibuat karena gangguan sementara. Coba lagi.", "error")
+    return _halaman_sheet(f'Google Sheet "{nama}" sudah dibuat dan jadi sheet aktif. '
+                          f'Pendaftaran baru dari semua form masuk ke sana. Link: {hasil["url"]}', "ok")
+
+
+@app.route("/admin/sheet/aktifkan", methods=["POST"])
+@perlu_login
+def admin_sheet_aktifkan():
+    try:
+        pindah_aktif(request.form.get("id", ""))
+    except (KonfigurasiBelumLengkap, GagalSheet) as e:
+        return _halaman_sheet(f"Sheet aktif belum bisa diganti. {e}", "error")
+    except Exception:
+        app.logger.exception("Gagal mengganti sheet aktif")
+        return _halaman_sheet("Sheet aktif belum bisa diganti karena gangguan sementara. Coba lagi.", "error")
+    return _halaman_sheet("Sheet aktif sudah diganti. Pendaftaran baru masuk ke sheet itu.", "ok")
+
+
+@app.route("/admin/sheet/tes", methods=["POST"])
+@perlu_login
+def admin_sheet_tes():
+    try:
+        periksa_jembatan()
+    except (KonfigurasiBelumLengkap, GagalSheet) as e:
+        return _halaman_sheet(f"Jembatan Sheet belum siap. {e}", "error")
+    except Exception:
+        app.logger.exception("Gagal menghubungi jembatan Sheet")
+        return _halaman_sheet("Jembatan Sheet tidak bisa dihubungi sekarang.", "error")
+    return _halaman_sheet("Jembatan Sheet merespons dengan benar.", "ok")
 
 
 def _ip_lokal():

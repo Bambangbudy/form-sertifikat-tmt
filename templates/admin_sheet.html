@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Kelola Google Sheet - Pendaftaran Sertifikat{% endblock %}
+{% block main_class %}wrap{% endblock %}
+{% block nav %}
+  <a href="{{ url_for('admin') }}">Data Pendaftaran</a>
+  <a href="{{ url_for('admin_wi_basic') }}">Data WI Basic</a>
+  <a href="{{ url_for('admin_anggota') }}">Data Anggota</a>
+  <a href="{{ url_for('admin_resertifikasi') }}">Data Resertifikasi</a>
+  <a href="{{ url_for('admin_kepuasan') }}">Data Kepuasan</a>
+  <a href="{{ url_for('admin_sheet') }}">Kelola Google Sheet</a>
+  <a href="{{ url_for('logout') }}">Logout</a>
+{% endblock %}
+{% block content %}
+{% if pesan %}<div class="pesan {{ jenis }}">{{ pesan }}</div>{% endif %}
+
+<div class="card">
+  <h2 style="margin:0 0 8px;font-size:1rem;">Google Sheet yang sedang dipakai form</h2>
+  {% if aktif %}
+    <p style="margin:0 0 12px;font-size:.9rem;">Semua pendaftaran baru dari setiap form masuk ke sheet ini.</p>
+    <a class="btn" style="margin-top:0;display:inline-block;text-decoration:none;" href="https://docs.google.com/spreadsheets/d/{{ aktif }}/edit" target="_blank" rel="noopener">Buka Google Sheet aktif</a>
+  {% else %}
+    <p class="hint">Belum ada sheet aktif. Isi config.GOOGLE_SHEET_ID dulu.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin:0 0 8px;font-size:1rem;">Buat Google Sheet baru</h2>
+  <p class="hint" style="margin-bottom:10px;">Sheet baru langsung berisi tab untuk setiap form. Setelah dibuat, sheet itu jadi sheet aktif. Sheet lama tetap ada dan bisa diaktifkan lagi dari daftar di bawah.</p>
+  {% if jembatan_siap %}
+  <form method="post" action="{{ url_for('admin_sheet_buat') }}" onsubmit="return confirm('Buat Google Sheet baru dan jadikan aktif? Pendaftaran baru akan masuk ke sheet ini.');">
+    <label for="nama_sheet">Nama Google Sheet</label>
+    <input type="text" id="nama_sheet" name="nama_sheet" maxlength="100" minlength="3" required placeholder="contoh: TMT WI Standard Januari 2027">
+    <button class="btn" type="submit">Buat Google Sheet baru</button>
+  </form>
+  {% else %}
+  <div class="pesan error" style="margin-bottom:0;">Pembuatan Google Sheet belum aktif. Isi SHEET_SCRIPT_URL dan SHEET_RAHASIA di Render (Environment), lalu deploy ulang.</div>
+  {% endif %}
+  <form method="post" action="{{ url_for('admin_sheet_tes') }}" style="margin-top:12px;">
+    <button class="btn" type="submit" style="margin-top:0;background:#fff;color:var(--accent);border:1px solid var(--accent);">Tes jembatan Sheet</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin:0 0 8px;font-size:1rem;">Daftar Google Sheet</h2>
+  {% if daftar %}
+  <div class="table-scroll">
+    <table class="admin">
+      <thead>
+        <tr><th>No</th><th>Nama Sheet</th><th>Dibuat</th><th>Status</th><th>Link</th><th>Aksi</th></tr>
+      </thead>
+      <tbody>
+        {% for s in daftar %}
+        <tr>
+          <td>{{ s["No"] }}</td>
+          <td>{{ s["Nama Sheet"] }}</td>
+          <td>{{ s["Dibuat"] }}</td>
+          <td>{{ s["Status"] }}</td>
+          <td><a href="https://docs.google.com/spreadsheets/d/{{ s['ID'] }}/edit" target="_blank" rel="noopener">Buka</a></td>
+          <td>{% if s["Status"]|lower == "aktif" %}-{% else %}
+            <form method="post" action="{{ url_for('admin_sheet_aktifkan') }}" style="margin:0;" onsubmit="return confirm('Jadikan sheet ini aktif? Pendaftaran baru akan masuk ke sheet ini.');">
+              <input type="hidden" name="id" value="{{ s['ID'] }}">
+              <button class="btn" type="submit" style="margin-top:0;padding:5px 10px;font-size:.78rem;">Jadikan aktif</button>
+            </form>
+          {% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="hint" style="margin-top:8px;">Daftar ini disimpan di tab "Daftar Sheet" pada sheet utama. Jangan hapus sheet utama.</p>
+  {% else %}
+  <p class="hint">Belum ada daftar. Sheet utama (config.GOOGLE_SHEET_ID) dipakai sampai ada sheet baru.</p>
+  {% endif %}
+</div>
+{% endblock %}

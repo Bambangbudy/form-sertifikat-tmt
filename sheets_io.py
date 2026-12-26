@@ -1,13 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Baca/tulis ke Google Sheets. Satu spreadsheet (config.GOOGLE_SHEET_ID),
-beberapa tab/worksheet di dalamnya - satu tab per "jenis form" (Pendaftaran
-TMT, Kepuasan Pelanggan, dst). Semua form berbagi service account & sheet
-yang sama, tidak perlu setup/share ulang tiap tambah form baru.
+"""Baca/tulis ke Google Sheets. Satu Google Sheet AKTIF dipakai semua form,
+dengan beberapa tab/worksheet di dalamnya - satu tab per "jenis form"
+(Pendaftaran TMT, Kepuasan Pelanggan, dst).
+
+Sheet aktif ditentukan tab "Daftar Sheet" di sheet utama (config.GOOGLE_SHEET_ID).
+Kalau tab itu belum ada, sheet utama itu yang dipakai. Sheet baru dibuat lewat
+jembatan Apps Script (apps-script-sheet.gs), karena service account tidak bisa
+membuat file di Drive.
 
 Butuh:
 - File kredensial service account (lihat config.GOOGLE_CREDENTIALS_FILE)
-- config.GOOGLE_SHEET_ID diisi ID Google Sheet tujuan
-- Google Sheet itu sudah di-share (akses Editor) ke email service account
+- config.GOOGLE_SHEET_ID diisi ID Google Sheet utama
+- Sheet-sheet itu sudah di-share (akses Editor) ke email service account
 """
 import threading
 import time
@@ -136,7 +140,34 @@ _KEY_KE_LABEL_RESERTIFIKASI = {
 }
 
 
+# Urutan tab untuk sheet baru: (nama tab, kolom). Tab pertama menggantikan Sheet1 bawaan.
+TAB_FORM = [
+    (WORKSHEET_NAME, KOLOM),
+    (WORKSHEET_KEPUASAN, KOLOM_KEPUASAN),
+    (WORKSHEET_WI_BASIC, KOLOM_WI_BASIC),
+    (WORKSHEET_ANGGOTA, KOLOM_ANGGOTA),
+    (WORKSHEET_RESERTIFIKASI, KOLOM_RESERTIFIKASI),
+]
+
+# Tab pencatat sheet, ada di sheet utama (config.GOOGLE_SHEET_ID).
+NAMA_TAB_DAFTAR = "Daftar Sheet"
+KOLOM_DAFTAR = ["No", "Nama Sheet", "ID", "Link", "Dibuat", "Status"]
+KOLOM_DAFTAR_ID = KOLOM_DAFTAR.index("ID")
+KOLOM_DAFTAR_STATUS = KOLOM_DAFTAR.index("Status")
+
+# Form membaca ID sheet aktif dari cache singkat ini. Pindah sheet lewat admin langsung
+# menimpa cache, jadi efeknya segera terasa di proses yang sama (Procfile: 1 worker, 4 thread).
+TTL_AKTIF = 30
+_kunci_aktif = threading.Lock()
+_cache_aktif = {"id": None, "waktu": 0.0}
+
+
 class KonfigurasiBelumLengkap(Exception):
+    pass
+
+
+class GagalSheet(Exception):
+    """Pembuatan atau pemindahan sheet gagal (jembatan menolak, sheet tidak bisa diakses, dll)."""
     pass
 
 
@@ -159,17 +190,50 @@ def _client_gspread():
     return gspread.authorize(creds)
 
 
-def _worksheet(nama_tab, kolom):
-    if not config.GOOGLE_SHEET_ID:
-        raise KonfigurasiBelumLengkap("config.GOOGLE_SHEET_ID masih kosong. Isi dulu ID Google Sheet-nya.")
+def _buka(sid):
+    """Buka spreadsheet lewat ID dengan service account. Gagal = sheet belum di-share ke service account."""
+    if not sid:
+        raise KonfigurasiBelumLengkap("ID Google Sheet belum diisi (config.GOOGLE_SHEET_ID).")
     gc = _client_gspread()
     try:
-        sh = gc.open_by_key(config.GOOGLE_SHEET_ID)
+        return gc.open_by_key(sid)
     except gspread.exceptions.APIError as e:
         raise KonfigurasiBelumLengkap(
             "Gagal membuka Google Sheet - pastikan sheet-nya sudah di-share "
             f"(akses Editor) ke email service account. Detail: {e}"
         )
+
+
+def _baca_daftar():
+    """Semua baris tab 'Daftar Sheet' di sheet utama. [] kalau tab itu belum ada."""
+    sh = _buka(config.GOOGLE_SHEET_ID)
+    try:
+        ws = sh.worksheet(NAMA_TAB_DAFTAR)
+    except gspread.exceptions.WorksheetNotFound:
+        return []
+    return ws.get_all_records(numericise_ignore=["all"])
+
+
+def _set_cache(sid):
+    with _kunci_aktif:
+        _cache_aktif.update(id=sid, waktu=time.time())
+
+
+def id_aktif():
+    """ID Google Sheet yang dipakai form dan halaman admin sekarang."""
+    with _kunci_aktif:
+        if _cache_aktif["id"] and time.time() - _cache_aktif["waktu"] < TTL_AKTIF:
+            return _cache_aktif["id"]
+    baris = _dengan_retry(_baca_daftar)
+    aktif = [str(b.get("ID", "")).strip() for b in baris
+             if str(b.get("Status", "")).strip().lower() == "aktif" and str(b.get("ID", "")).strip()]
+    sid = aktif[-1] if aktif else config.GOOGLE_SHEET_ID
+    _set_cache(sid)
+    return sid
+
+
+def _worksheet(nama_tab, kolom):
+    sh = _buka(id_aktif())
     try:
         return sh.worksheet(nama_tab)
     except gspread.exceptions.WorksheetNotFound:
@@ -179,7 +243,148 @@ def _worksheet(nama_tab, kolom):
 
 
 def sheet_url():
-    return f"https://docs.google.com/spreadsheets/d/{config.GOOGLE_SHEET_ID}/edit"
+    return f"https://docs.google.com/spreadsheets/d/{id_aktif()}/edit"
+
+
+def daftar_sheet():
+    """Isi tab Daftar Sheet untuk halaman admin, urut seperti di tab."""
+    return _dengan_retry(_baca_daftar)
+
+
+# --- Pembuatan Google Sheet baru lewat jembatan Apps Script (apps-script-sheet.gs) ---
+
+def _email_service_account():
+    try:
+        creds = Credentials.from_service_account_file(config.GOOGLE_CREDENTIALS_FILE, scopes=SCOPES)
+    except FileNotFoundError:
+        raise KonfigurasiBelumLengkap(
+            f"File kredensial '{config.GOOGLE_CREDENTIALS_FILE}' belum ada. "
+            "Ikuti langkah setup Google Sheets dulu."
+        )
+    return creds.service_account_email
+
+
+def _panggil_jembatan(data):
+    """Kirim satu aksi ke jembatan Apps Script. Return dict jawaban dengan ok=True."""
+    if not (config.SHEET_SCRIPT_URL and config.SHEET_RAHASIA):
+        raise KonfigurasiBelumLengkap("SHEET_SCRIPT_URL / SHEET_RAHASIA belum diisi di Render.")
+    try:
+        resp = requests.post(config.SHEET_SCRIPT_URL, json=dict(data, rahasia=config.SHEET_RAHASIA), timeout=90)
+    except requests.RequestException as e:
+        raise GagalSheet(f"Tidak bisa menghubungi jembatan Sheet ({type(e).__name__}).")
+    try:
+        hasil = resp.json()
+    except ValueError:
+        raise GagalSheet(f"Jawaban jembatan Sheet bukan JSON (HTTP {resp.status_code}).")
+    if not isinstance(hasil, dict) or resp.status_code >= 300 or not hasil.get("ok"):
+        galat = hasil.get("error") if isinstance(hasil, dict) else hasil
+        raise GagalSheet(f"Jembatan Sheet menolak: {str(galat)[:200]}")
+    return hasil
+
+
+def periksa_jembatan():
+    """Tes ringan: jembatan hidup dan kuncinya cocok. Tidak membuat apa pun."""
+    _panggil_jembatan({"aksi": "cek"})
+
+
+def _siapkan_tab(sh):
+    """Sheet baru: Sheet1 bawaan jadi tab form pertama, sisanya ditambah. Setiap tab diberi baris judul."""
+    nama_pertama, kolom_pertama = TAB_FORM[0]
+    ws = sh.sheet1
+    ws.update_title(nama_pertama)
+    ws.append_row(kolom_pertama, value_input_option="RAW")
+    for nama_tab, kolom in TAB_FORM[1:]:
+        ws = sh.add_worksheet(title=nama_tab, rows=2000, cols=len(kolom))
+        ws.append_row(kolom, value_input_option="RAW")
+
+
+def _baris_daftar(no, nama, sid, status):
+    return [str(no), nama, sid, f"https://docs.google.com/spreadsheets/d/{sid}/edit",
+            datetime.now().strftime("%Y-%m-%d %H:%M"), status]
+
+
+def _sel(baris, i):
+    return (baris[i] if len(baris) > i else "").strip()
+
+
+def _catat_daftar(judul, sid):
+    """Catat sheet baru di tab Daftar Sheet: yang 'aktif' jadi 'arsip', sheet baru jadi 'aktif'.
+    Pemanggil wajib memegang _lock."""
+    sh = _buka(config.GOOGLE_SHEET_ID)
+    try:
+        ws = sh.worksheet(NAMA_TAB_DAFTAR)
+    except gspread.exceptions.WorksheetNotFound:
+        ws = sh.add_worksheet(title=NAMA_TAB_DAFTAR, rows=200, cols=len(KOLOM_DAFTAR))
+        ws.append_row(KOLOM_DAFTAR, value_input_option="RAW")
+    semua = ws.get_all_values()
+    if not any(_sel(b, KOLOM_DAFTAR_STATUS).lower() == "aktif" for b in semua[1:]):
+        # Belum ada yang tercatat aktif: sheet utama itulah yang dipakai sampai sekarang.
+        ws.append_row(_baris_daftar(len(semua), "Sheet utama (awal)", config.GOOGLE_SHEET_ID, "aktif"),
+                      value_input_option="RAW")
+        semua = ws.get_all_values()
+    for nomor, baris in enumerate(semua[1:], start=2):
+        if _sel(baris, KOLOM_DAFTAR_STATUS).lower() == "aktif":
+            ws.update_cell(nomor, KOLOM_DAFTAR_STATUS + 1, "arsip")
+    ws.append_row(_baris_daftar(len(semua), judul, sid, "aktif"), value_input_option="RAW")
+
+
+def buat_sheet_baru(judul):
+    """Minta jembatan Apps Script membuat Google Sheet baru di Drive pemilik, siapkan tab form-nya,
+    lalu jadikan sheet itu aktif. Return dict {id, url}."""
+    judul = " ".join(str(judul or "").split())[:100]
+    if len(judul) < 3:
+        raise GagalSheet("Nama Google Sheet minimal 3 karakter.")
+    hasil = _panggil_jembatan({"aksi": "buat_sheet", "judul": judul, "editor": _email_service_account()})
+    sid = str(hasil.get("id") or "").strip()
+    if not sid:
+        raise GagalSheet("Jembatan tidak mengembalikan ID Google Sheet baru.")
+    url = f"https://docs.google.com/spreadsheets/d/{sid}/edit"
+    sh, galat = None, None
+    for percobaan in range(4):
+        # Izin Drive kadang baru terbaca beberapa detik setelah dibagikan, jadi coba beberapa kali.
+        try:
+            sh = _buka(sid)
+            break
+        except KonfigurasiBelumLengkap as e:
+            galat = e
+            if percobaan < 3:
+                time.sleep(2)
+    if sh is None:
+        raise GagalSheet(f"Sheet sudah dibuat ({url}) tapi belum bisa diakses service account. {galat}")
+    try:
+        _siapkan_tab(sh)
+        with _lock:
+            _catat_daftar(judul, sid)
+    except Exception as e:
+        raise GagalSheet(f"Sheet sudah dibuat ({url}) tapi belum selesai disiapkan: {str(e)[:200]}. "
+                         "Hapus sheet itu di Drive kalau tidak dipakai.")
+    _set_cache(sid)
+    return {"id": sid, "url": url}
+
+
+def _tab_daftar(sh):
+    try:
+        return sh.worksheet(NAMA_TAB_DAFTAR)
+    except gspread.exceptions.WorksheetNotFound:
+        raise GagalSheet("Daftar Google Sheet belum ada. Buat Google Sheet baru dulu.")
+
+
+def pindah_aktif(sid):
+    """Jadikan sheet yang sudah tercatat di daftar sebagai sheet aktif."""
+    sid = str(sid or "").strip()
+    if not sid:
+        raise GagalSheet("ID Google Sheet kosong.")
+    with _lock:
+        ws = _tab_daftar(_buka(config.GOOGLE_SHEET_ID))
+        semua = ws.get_all_values()
+        if not any(_sel(b, KOLOM_DAFTAR_ID) == sid for b in semua[1:]):
+            raise GagalSheet("Sheet itu tidak ada di daftar.")
+        _buka(sid)  # service account harus masih punya akses sebelum sheet ini dijadikan aktif
+        for nomor, baris in enumerate(semua[1:], start=2):
+            baru = "aktif" if _sel(baris, KOLOM_DAFTAR_ID) == sid else "arsip"
+            if _sel(baris, KOLOM_DAFTAR_STATUS).lower() != baru:
+                ws.update_cell(nomor, KOLOM_DAFTAR_STATUS + 1, baru)
+    _set_cache(sid)
 
 
 def _baca_semua_generik(nama_tab, kolom):
