@@ -72,7 +72,7 @@
   </div>
 </div>
 
-<form method="post">
+<form method="post" id="form-builder">
   <div class="fe-bagian">
     <h3>Pengaturan</h3>
     <label for="nama">Nama form *</label>
@@ -164,6 +164,25 @@
       segarkan(baris);
       baris.querySelector('select').addEventListener('change', function () { segarkan(baris); });
     });
+
+    // Tombol dikunci sesudah diklik. Penyimpanan butuh beberapa detik (jembatan Sheet + Google Sheets),
+    // dan klik berulang bisa membuat Google Sheet serta form ganda.
+    var f = document.getElementById('form-builder');
+    var tombol = f ? f.querySelector('button[type="submit"]') : null;
+    if (f && tombol) {
+      var teksAsli = tombol.textContent;
+      f.addEventListener('submit', function (e) {
+        if (f.dataset.terkirim === '1') { e.preventDefault(); return; }
+        f.dataset.terkirim = '1';
+        tombol.disabled = true;
+        tombol.textContent = 'Menyimpan... mohon tunggu (bisa 1-2 menit)';
+      });
+      window.addEventListener('pageshow', function () {
+        f.dataset.terkirim = '';
+        tombol.disabled = false;
+        tombol.textContent = teksAsli;
+      });
+    }
   })();
 </script>
 {% endblock %}

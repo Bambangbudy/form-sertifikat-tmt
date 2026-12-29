@@ -472,7 +472,11 @@ def url_sheet(sid):
 
 
 def _pastikan_kolom_sheet_form(ws):
-    """Tab Daftar Form yang dibuat sebelum kolom ID Sheet ada: tambahkan judulnya sekali."""
+    """Tab Daftar Form yang dibuat sebelum kolom ID Sheet ada: tambahkan kolom dan judulnya sekali.
+    Tab lama dibuat dengan jumlah kolom lama, sedangkan Google Sheets menolak penulisan di luar grid
+    (exceeds grid limits). Karena itu grid diperluas dulu sampai cukup untuk semua kolom form."""
+    if ws.col_count < len(KOLOM_FORM):
+        ws.add_cols(len(KOLOM_FORM) - ws.col_count)
     header = ws.row_values(1)
     if "ID Sheet" not in header:
         ws.update_cell(1, len(header) + 1, "ID Sheet")
